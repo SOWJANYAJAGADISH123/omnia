@@ -550,7 +550,7 @@ def checkout() -> int:
     with open(os.path.join(STATE_DIR, "commit.txt"), "w", encoding="utf-8") as stream:
         stream.write(commit.decode(errors="replace").strip())
     _check_svt_scripts(shlex.quote(_svt_dir()))
-    names = _themes() if _env("SVT_THEME_ORDER") else [_theme()]
+    names = _themes()
     for source, name in ((chosen, USER_INPUTS), *((f"{t}_test_config.yml",) * 2 for t in names)):
         local = os.path.join(_inputs_dir(), source)
         if not os.path.isfile(local):
@@ -633,8 +633,9 @@ def _check_catalog_plan(theme: str) -> None:
     """Catalog themes: the plan --configure wrote on the OIM must be the rendered jobs.
 
     setup_svt_project.py renders one job per catalog (SVT_CATALOG_PLAN, or
-    SVT_CATALOG_PLAN_<THEME> in the cluster pipeline, <stage>=<catalog>); a catalog list edited in the project, or a branch with
-    other bundled catalogs, gives another plan, whose catalogs would have no job.
+    SVT_CATALOG_PLAN_<THEME> in the cluster pipeline, <stage>=<catalog>); a catalog list
+    edited in the project, or a branch with other bundled catalogs, gives another plan,
+    whose catalogs would have no job.
     """
     expected = _env(f"SVT_CATALOG_PLAN_{theme.upper()}") or _env("SVT_CATALOG_PLAN")
     if not expected:
@@ -690,6 +691,33 @@ def _group_dir() -> str:
     return f"{_svt_dir()}/reports/ci/{pipeline}"
 
 
+def _write_external_oim_pass() -> int:
+    """Write SVT_EXTERNAL_OIM_PASS to image_build_manager/test_creds.yml on OIM2.
+
+    The external OIM password is a GitLab CI variable (set by --set-password).
+    It is written as the ``external_oim_password`` field via ``write-field``
+    against the image_build_manager credential store, which is the file read
+    by ``contract_remote_func.external_oim_secret()``.  This is separate from
+    the domain-credentials path (``--domain-creds-stdin``), whose spec does
+    not include this field.
+    """
+    ext_pass = _env("SVT_EXTERNAL_OIM_PASS")
+    if not ext_pass:
+        return 0
+    base = _install_path()
+    creds = f"{base}/test/image_build_manager/test_creds.yml"
+    key = f"{base}/test/image_build_manager/.test_creds.key"
+    venv_python = f"{base}/test/build_stream/.venv/bin/python"
+    _say("writing external_oim_password to image_build_manager/test_creds.yml")
+    rc, _ = remote(
+        f"{shlex.quote(venv_python)} -m omnia_auto write-field "
+        f"--creds-path {shlex.quote(creds)} "
+        f"--key-path {shlex.quote(key)} "
+        f"--field external_oim_password --value-stdin",
+        stdin=ext_pass.encode())
+    return rc
+
+
 def _credentials_and_files(theme: str, payload: bytes) -> int:
     """Store the OpenBao credentials on the OIM and stage the PowerScale CSI files."""
     rc = 0
@@ -700,6 +728,8 @@ def _credentials_and_files(theme: str, payload: bytes) -> int:
                        "--domain-creds-stdin", stdin=payload)
     else:
         _say("BAO_SERVER_URL not set: the credential stores already on the OIM are used")
+    if rc == 0:
+        rc = _write_external_oim_pass()
     if rc == 0:
         _say("on the OIM: ./setup_env.sh --stage-files (PowerScale CSI files, only when enabled)")
         rc, _ = remote(f"cd {shlex.quote(_svt_dir())} && ./setup_env.sh --theme {theme} "
