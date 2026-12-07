@@ -104,10 +104,10 @@ sequenceDiagram
 
     Note over IBM,TH: Step 5 — build (per functional group)
     IBM->>TH: Run Thrillhouse build (base image)
-    TH->>Pulp: dnf install from repos (HTTPS; sslverify=0 if repo_ssl_verify=false) 🟠
-    TH->>Reg: push base layer (from-tls-verify:false / tls-verify:false) 🔴
+    TH->>Pulp: dnf install from repos (HTTPS, sslverify=0 if repo_ssl_verify=false) 🟠
+    TH->>Reg: push base layer (from-tls-verify false / tls-verify false) 🔴
     IBM->>TH: Run Thrillhouse build (compute image)
-    TH->>Reg: pull base `from:` <ip>:5000/... (tls-verify:false) 🔴
+    TH->>Reg: pull base from registry ip:5000 (tls-verify false) 🔴
     TH->>Reg: publish compute layer (tls-verify:false) 🔴
     TH->>MinIO: publish type:s3 url=http://<ip>:9000 bucket=boot-images 🔴
 
