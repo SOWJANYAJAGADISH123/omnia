@@ -77,74 +77,119 @@
 - name: Deploy MinIO S3 storage backend
   when: s3_configurations.provider | default('minio') != 'powerscale'
   block:
-    - name: Check if MinIO is already running
-      ansible.builtin.systemd:
-        name: minio
-      register: minio_service_status
-      failed_when: false
-
-    - name: Skip MinIO deploy if already running
-      ansible.builtin.debug:
-        msg: "MinIO service is already running — skipping deploy (idempotent)"
-      when: minio_service_status.status.ActiveState | default('') == 'active'
-
-    - name: Deploy MinIO Quadlet service
-      when: minio_service_status.status.ActiveState | default('') != 'active'
+    # Stage TLS material into the MinIO --certs-dir. Idempotent, and done even
+    # when the container is already running so a HTTP->HTTPS toggle flip or a
+    # cert rotation is picked up (the restart-on-change task below applies it).
+    # public.crt MUST be the leaf+root fullchain; private.key the leaf key.
+    - name: Stage MinIO TLS certificates (HTTPS mode)
+      when: enable_https | bool
       block:
-        - name: Create MinIO S3 data directory
+        - name: Create MinIO certs directory
           ansible.builtin.file:
-            path: "{{ data_s3_dir }}"
+            path: "{{ minio_host_certs_dir }}"
             state: directory
-            mode: "0755"
+            mode: "0700"
 
-        - name: Render MinIO Quadlet service file
-          ansible.builtin.template:
-            src: minio/minio.service.j2
-            dest: /etc/containers/systemd/minio.container
-            owner: root
-            group: root
-            mode: "{{ minio_quadlet_permissions }}"
-          no_log: true
-          notify: Reload systemd daemon
+        - name: Verify MinIO leaf certificate exists (cluster_ca must run first)
+          ansible.builtin.stat:
+            path: "{{ minio_leaf_dir }}/minio-fullchain.crt"
+          register: _minio_leaf_stat
 
-        - name: Flush handlers to reload systemd
-          ansible.builtin.meta: flush_handlers
+        - name: Fail early if MinIO leaf certificate is missing
+          ansible.builtin.fail:
+            msg: >-
+              enable_https is true but {{ minio_leaf_dir }}/minio-fullchain.crt
+              is missing. Run the cluster_ca role first (it is wired into the
+              prepare playbook before deploy_minio).
+          when: not _minio_leaf_stat.stat.exists
 
-        - name: Pre-pull MinIO image to avoid quadlet pull timeout
-          containers.podman.podman_image:
-            name: "{{ minio_image }}"
-            tag: "{{ minio_release_tag }}"
-            state: present
-          register: minio_image_pull
-          retries: "{{ image_pull_retries }}"
-          delay: "{{ image_pull_delay }}"
-          until: minio_image_pull is succeeded
+        - name: Install MinIO public certificate (leaf + root fullchain)
+          ansible.builtin.copy:
+            src: "{{ minio_leaf_dir }}/minio-fullchain.crt"
+            dest: "{{ minio_host_certs_dir }}/public.crt"
+            remote_src: true
+            mode: "0644"
+          register: _minio_pubcrt
 
-        - name: Enable and start MinIO service
-          ansible.builtin.systemd_service:
-            name: minio
-            state: started
-            enabled: true
+        - name: Install MinIO private key
+          ansible.builtin.copy:
+            src: "{{ minio_leaf_dir }}/minio.key"
+            dest: "{{ minio_host_certs_dir }}/private.key"
+            remote_src: true
+            mode: "0600"
+          register: _minio_privkey
 
-        - name: Verify MinIO container is running
-          containers.podman.podman_container_info:
-            name: minio-server
-          register: minio_container_status
-          retries: "{{ max_retries }}"
-          delay: "{{ delay_count }}"
-          until:
-            - minio_container_status.containers | length > 0
-            - minio_container_status.containers[0].State.Status == 'running'
+    - name: Create MinIO S3 data directory
+      ansible.builtin.file:
+        path: "{{ data_s3_dir }}"
+        state: directory
+        mode: "0755"
 
-        - name: Wait for MinIO health endpoint to be ready
-          ansible.builtin.uri:
-            url: "http://localhost:{{ minio_port }}/minio/health/live"
-            method: GET
-            status_code: 200
-          register: minio_health
-          retries: "{{ health_check_retries }}"
-          delay: "{{ health_check_delay }}"
-          until: minio_health.status == 200
+    - name: Render MinIO Quadlet service file
+      ansible.builtin.template:
+        src: minio/minio.service.j2
+        dest: /etc/containers/systemd/minio.container
+        owner: root
+        group: root
+        mode: "{{ minio_quadlet_permissions }}"
+      no_log: true
+      register: _minio_quadlet
+      notify: Reload systemd daemon
+
+    - name: Flush handlers to reload systemd
+      ansible.builtin.meta: flush_handlers
+
+    - name: Pre-pull MinIO image to avoid quadlet pull timeout
+      containers.podman.podman_image:
+        name: "{{ minio_image }}"
+        tag: "{{ minio_release_tag }}"
+        state: present
+      register: minio_image_pull
+      retries: "{{ image_pull_retries }}"
+      delay: "{{ image_pull_delay }}"
+      until: minio_image_pull is succeeded
+
+    - name: Enable and start MinIO service
+      ansible.builtin.systemd_service:
+        name: minio
+        state: started
+        enabled: true
+
+    # Restart MinIO only if the quadlet or TLS material actually changed
+    # (HTTP<->HTTPS toggle flip or cert rotation). Keeps runs idempotent.
+    - name: Restart MinIO to apply configuration/cert changes
+      ansible.builtin.systemd_service:
+        name: minio
+        state: restarted
+      when: >-
+        _minio_quadlet is changed
+        or (_minio_pubcrt is defined and _minio_pubcrt is changed)
+        or (_minio_privkey is defined and _minio_privkey is changed)
+
+    - name: Verify MinIO container is running
+      containers.podman.podman_container_info:
+        name: minio-server
+      register: minio_container_status
+      retries: "{{ max_retries }}"
+      delay: "{{ delay_count }}"
+      until:
+        - minio_container_status.containers | length > 0
+        - minio_container_status.containers[0].State.Status == 'running'
+
+    # Health check honours the active scheme. We hit localhost (which is a SAN on
+    # the MinIO leaf) and verify against the cluster root, so there is no DNS
+    # dependency for this OIM-local check.
+    - name: Wait for MinIO health endpoint to be ready
+      ansible.builtin.uri:
+        url: "{{ minio_scheme }}://localhost:{{ minio_port }}/minio/health/live"
+        method: GET
+        status_code: 200
+        validate_certs: "{{ enable_https | bool }}"
+        ca_path: "{{ cluster_ca_cert if enable_https | bool else omit }}"
+      register: minio_health
+      retries: "{{ health_check_retries }}"
+      delay: "{{ health_check_delay }}"
+      until: minio_health.status == 200
 
     - name: Install s3cmd and configure S3 buckets
       ansible.builtin.include_tasks: s3_bucket.yml

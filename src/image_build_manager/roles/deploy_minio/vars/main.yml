@@ -29,6 +29,20 @@ s3_configurations: "{{ hostvars['localhost']['s3_configurations'] | default({}) 
 # Storage backend (derived from s3_configurations.provider)
 storage_backend: "{{ s3_configurations.provider | default('minio') | lower }}"
 
+# --- HTTPS (single cluster CA) ------------------------------------------------
+# Master toggle (default false => plain HTTP, unchanged behaviour). Enable via
+# -e enable_https=true or the image build config (design §19.2).
+enable_https: "{{ hostvars['localhost']['enable_https'] | default(false) | bool }}"
+minio_scheme: "{{ 'https' if enable_https | bool else 'http' }}"
+# Cluster-global PKI (produced by the cluster_ca role; same root the
+# orchestrator reuses).
+omnia_pki_dir: "{{ hostvars['localhost']['omnia_pki_dir'] | default('/opt/omnia/pki') }}"
+cluster_ca_cert: "{{ omnia_pki_dir }}/ca/cluster-root-ca.crt"
+minio_leaf_dir: "{{ omnia_pki_dir }}/minio"
+# Host dir mounted into the MinIO container at /certs. MinIO auto-enables TLS
+# when public.crt + private.key exist in its --certs-dir.
+minio_host_certs_dir: "{{ shared_path }}/s3/certs"
+
 # Directory paths (image_build_manager domain-specific)
 data_s3_dir: "{{ shared_path }}/s3/data"
 s3_work_dir: "{{ shared_path }}/s3"

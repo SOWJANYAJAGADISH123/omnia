@@ -1,0 +1,89 @@
+# Copyright 2026 Dell Inc. or its subsidiaries. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+---
+# cluster_ca — single cluster root CA + per-service leaf certificates.
+#
+# Self-contained PKI generated with community.crypto (openssl). No Step-CA
+# server, no OCSP, no CROSSCERT: the entire chain validates offline, which is a
+# hard requirement for an isolated provisioning network (design §19.8).
+#
+# One root, N leaves (design §1.4). The SAME root is reused by the orchestrator
+# domain (it reads cluster_ca_cert from the cluster-global omnia_pki_dir), so
+# iPXE and the node image trust store embed exactly one anchor.
+#
+# Everything here is a no-op unless enable_https is true (design §19.2 toggle).
+
+# Master toggle — default false => zero behaviour change until explicitly enabled
+# (pass -e enable_https=true, or set enable_https in the image build config).
+enable_https: "{{ hostvars['localhost']['enable_https'] | default(false) | bool }}"
+
+# Cluster-global PKI location — readable by BOTH image_build_manager and
+# orchestrator so the single root is shared across domains.
+omnia_pki_dir: "{{ hostvars['localhost']['omnia_pki_dir'] | default('/opt/omnia/pki') }}"
+cluster_ca_dir: "{{ omnia_pki_dir }}/ca"
+cluster_ca_key: "{{ cluster_ca_dir }}/cluster-root-ca.key"
+cluster_ca_cert: "{{ cluster_ca_dir }}/cluster-root-ca.crt"
+cluster_ca_csr: "{{ cluster_ca_dir }}/cluster-root-ca.csr"
+
+# OIM trust-store anchor (so the controller's own tools verify by default)
+cluster_ca_trust_anchor: /etc/pki/ca-trust/source/anchors/omnia-cluster-ca.crt
+
+# Identity used for SANs (all resolve to the OIM today; split-server overrides
+# per-service SANs — design §13)
+ca_host_name: "{{ hostvars['localhost']['host_name'] | default(ansible_hostname) }}"
+ca_domain_name: "{{ hostvars['localhost']['domain_name'] | default(ansible_domain) }}"
+ca_admin_nic_ip: "{{ hostvars['localhost']['admin_nic_ip'] | default(ansible_default_ipv4.address) }}"
+ca_fqdn: "{{ ca_host_name }}.{{ ca_domain_name }}"
+
+# Default SAN set for every leaf: FQDN (primary) + short host + admin IP
+# (safety net if DNS is briefly unavailable — design §19.3) + localhost/loopback
+# (so the OIM-local health checks verify without any DNS dependency).
+cluster_ca_common_san:
+  - "DNS:{{ ca_fqdn }}"
+  - "DNS:{{ ca_host_name }}"
+  - "DNS:localhost"
+  - "IP:{{ ca_admin_nic_ip }}"
+  - "IP:127.0.0.1"
+
+# Key + validity policy — long-lived, backdated notBefore to absorb node RTC
+# skew on freshly racked hardware (design §19.8.1 / §6.1 clock dependency).
+cluster_ca_root_key_size: 4096
+cluster_ca_leaf_key_size: 3072
+cluster_ca_root_valid_days: 3650      # 10 years
+cluster_ca_leaf_valid_days: 1825      # 5 years
+cluster_ca_backdate: "-86400s"        # notBefore = now - 24h
+
+# Subject
+cluster_ca_country: "US"
+cluster_ca_org: "Omnia"
+cluster_ca_root_cn: "Omnia Cluster Root CA"
+
+# File permissions
+pki_dir_mode: "0755"
+pki_ca_dir_mode: "0700"
+pki_key_mode: "0600"
+pki_cert_mode: "0644"
+pki_pem_mode: "0600"
+
+# Per-service leaf certs issued from the single root. Each produces, under
+# {{ omnia_pki_dir }}/<name>/ :
+#   <name>.key            leaf private key (0600)
+#   <name>.crt            leaf certificate
+#   <name>-fullchain.crt  leaf + root (server chain, no gap -> CROSSCERT never fires)
+#   <name>.pem            fullchain + key (HAProxy-style, 0600)
+# Override `san` per service for split-server topologies (design §13).
+cluster_ca_services:
+  - name: minio
+  - name: registry
+  - name: boot

@@ -53,6 +53,14 @@
         name: build_os_images
         tasks_from: preflight_selinux_check.yml
 
+    # Single cluster root CA + per-service leaf certs. No-op unless
+    # enable_https=true. Must run BEFORE MinIO/registry so their leaf certs
+    # exist (design §19.1 ordering fix: IBM runs before the orchestrator, so
+    # the shared root is minted here and reused by the orchestrator domain).
+    - name: Establish single cluster root CA and leaf certificates
+      ansible.builtin.include_role:
+        name: cluster_ca
+
     - name: Deploy MinIO S3 storage
       ansible.builtin.include_role:
         name: deploy_minio

@@ -1,0 +1,108 @@
+# Copyright 2026 Dell Inc. or its subsidiaries. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+---
+# cluster_ca/tasks/main.yml — generate (idempotently) the single cluster root CA
+# and per-service leaf certificates. No-op unless enable_https is true.
+
+- name: Report cluster CA mode
+  ansible.builtin.debug:
+    msg: >-
+      cluster_ca: enable_https={{ enable_https | bool }}
+      pki_dir={{ omnia_pki_dir }} fqdn={{ ca_fqdn }} ip={{ ca_admin_nic_ip }}
+
+- name: Build single cluster root CA + per-service leaves
+  when: enable_https | bool
+  block:
+    - name: Ensure PKI directories exist
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ omnia_pki_dir }}", mode: "{{ pki_dir_mode }}" }
+        - { path: "{{ cluster_ca_dir }}", mode: "{{ pki_ca_dir_mode }}" }
+      loop_control:
+        label: "{{ item.path }}"
+
+    # --- Root CA (self-signed, long-lived, backdated) -----------------------
+    - name: Generate cluster root CA private key
+      community.crypto.openssl_privatekey:
+        path: "{{ cluster_ca_key }}"
+        size: "{{ cluster_ca_root_key_size }}"
+        type: RSA
+        mode: "{{ pki_key_mode }}"
+
+    - name: Generate cluster root CA CSR
+      community.crypto.openssl_csr:
+        path: "{{ cluster_ca_csr }}"
+        privatekey_path: "{{ cluster_ca_key }}"
+        common_name: "{{ cluster_ca_root_cn }}"
+        country_name: "{{ cluster_ca_country }}"
+        organization_name: "{{ cluster_ca_org }}"
+        basic_constraints:
+          - "CA:TRUE"
+        basic_constraints_critical: true
+        key_usage:
+          - keyCertSign
+          - cRLSign
+          - digitalSignature
+        key_usage_critical: true
+        mode: "{{ pki_cert_mode }}"
+
+    - name: Issue cluster root CA certificate (self-signed, backdated)
+      community.crypto.x509_certificate:
+        path: "{{ cluster_ca_cert }}"
+        csr_path: "{{ cluster_ca_csr }}"
+        privatekey_path: "{{ cluster_ca_key }}"
+        provider: selfsigned
+        selfsigned_not_before: "{{ cluster_ca_backdate }}"
+        selfsigned_not_after: "+{{ cluster_ca_root_valid_days }}d"
+        mode: "{{ pki_cert_mode }}"
+
+    # --- Per-service leaves from the single root ----------------------------
+    - name: Issue per-service leaf certificates from the single root
+      ansible.builtin.include_tasks: issue_leaf.yml
+      loop: "{{ cluster_ca_services }}"
+      loop_control:
+        loop_var: svc
+        label: "{{ svc.name }}"
+
+    # --- Trust the root on the OIM controller itself ------------------------
+    - name: Install cluster root CA into the OIM trust store
+      ansible.builtin.copy:
+        src: "{{ cluster_ca_cert }}"
+        dest: "{{ cluster_ca_trust_anchor }}"
+        remote_src: true
+        mode: "0644"
+      register: _ca_anchor
+
+    - name: Rebuild OIM CA trust bundle
+      ansible.builtin.command: update-ca-trust extract
+      when: _ca_anchor is changed
+      changed_when: true
+
+    # --- Publish facts so downstream roles/domains can locate the root ------
+    - name: Publish cluster CA facts for downstream roles and domains
+      ansible.builtin.set_fact:
+        cluster_ca_root_cert_path: "{{ cluster_ca_cert }}"
+        cluster_ca_pki_dir: "{{ omnia_pki_dir }}"
+        cluster_ca_ready: true
+        cacheable: true
+
+    - name: Confirm cluster CA readiness
+      ansible.builtin.debug:
+        msg: >-
+          cluster_ca ready: root={{ cluster_ca_cert }} ;
+          leaves={{ cluster_ca_services | map(attribute='name') | list }}
+          (one root, {{ cluster_ca_services | length }} leaves)
