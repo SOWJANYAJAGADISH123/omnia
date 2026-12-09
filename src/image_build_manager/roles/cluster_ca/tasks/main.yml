@@ -13,16 +13,16 @@
 # limitations under the License.
 ---
 # cluster_ca/tasks/main.yml — generate (idempotently) the single cluster root CA
-# and per-service leaf certificates. No-op unless enable_https is true.
+# and per-service leaf certificates. HTTPS is the only transport, so this always
+# runs; it is fully idempotent and safe to re-run (keys/certs are reused).
 
-- name: Report cluster CA mode
+- name: Report cluster CA target
   ansible.builtin.debug:
     msg: >-
-      cluster_ca: enable_https={{ enable_https | bool }}
-      pki_dir={{ omnia_pki_dir }} fqdn={{ ca_fqdn }} ip={{ ca_admin_nic_ip }}
+      cluster_ca: pki_dir={{ omnia_pki_dir }} fqdn={{ ca_fqdn }}
+      ip={{ ca_admin_nic_ip }} leaves={{ cluster_ca_services | map(attribute='name') | list }}
 
 - name: Build single cluster root CA + per-service leaves
-  when: enable_https | bool
   block:
     - name: Ensure PKI directories exist
       ansible.builtin.file:

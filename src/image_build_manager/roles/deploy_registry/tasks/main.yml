@@ -24,6 +24,43 @@
     - "{{ registry_storage_dir }}"
     - "{{ data_oci_dir }}"
 
+# Stage the registry leaf (fullchain + key) into the host certs dir mounted at
+# /certs. Idempotent; the reconcile task below restarts on change.
+- name: Create registry certs directory
+  ansible.builtin.file:
+    path: "{{ registry_host_certs_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Verify registry leaf certificate exists (cluster_ca must run first)
+  ansible.builtin.stat:
+    path: "{{ registry_leaf_dir }}/registry-fullchain.crt"
+  register: _registry_leaf_stat
+
+- name: Fail early if registry leaf certificate is missing
+  ansible.builtin.fail:
+    msg: >-
+      {{ registry_leaf_dir }}/registry-fullchain.crt is missing. The cluster_ca
+      role must run before deploy_registry (it is wired into the prepare
+      playbook ahead of deploy_registry). Re-run the prepare playbook.
+  when: not _registry_leaf_stat.stat.exists
+
+- name: Install registry TLS certificate (leaf + root fullchain)
+  ansible.builtin.copy:
+    src: "{{ registry_leaf_dir }}/registry-fullchain.crt"
+    dest: "{{ registry_host_certs_dir }}/registry-fullchain.crt"
+    remote_src: true
+    mode: "0644"
+  register: _registry_cert
+
+- name: Install registry TLS private key
+  ansible.builtin.copy:
+    src: "{{ registry_leaf_dir }}/registry.key"
+    dest: "{{ registry_host_certs_dir }}/registry.key"
+    remote_src: true
+    mode: "0600"
+  register: _registry_key
+
 - name: Render registry Quadlet service file
   ansible.builtin.template:
     src: registry/registry.service.j2
@@ -49,7 +86,9 @@
   ansible.builtin.systemd_service:
     name: registry
     state: >-
-      {{ (registry_quadlet.changed or registry_image_pull.changed)
+      {{ (registry_quadlet.changed or registry_image_pull.changed
+          or (_registry_cert is defined and _registry_cert is changed)
+          or (_registry_key is defined and _registry_key is changed))
          | ternary('restarted', 'started') }}
     enabled: true
 
@@ -65,9 +104,11 @@
 
 - name: Wait for registry health endpoint to be ready
   ansible.builtin.uri:
-    url: "http://localhost:{{ registry_port }}/v2/"
+    url: "{{ registry_scheme }}://localhost:{{ registry_port }}/v2/"
     method: GET
     status_code: 200
+    validate_certs: true
+    ca_path: "{{ cluster_ca_cert }}"
   register: registry_health
   retries: "{{ health_check_retries }}"
   delay: "{{ health_check_delay }}"
@@ -93,10 +134,13 @@
       delay: "{{ download_delay }}"
       until: regctl_download is succeeded
 
-    - name: Configure regctl to use HTTP for local registry
+    # TLS enabled: the local registry serves the cluster-CA leaf, and the
+    # cluster root is installed in the OIM system trust store (by cluster_ca),
+    # which regctl (Go) uses. No --tls disabled, no insecure flag.
+    - name: Configure regctl to use TLS (verified) for local registry
       ansible.builtin.command:
         cmd: >-
-          /usr/local/bin/regctl registry set --tls disabled
+          /usr/local/bin/regctl registry set --tls enabled
           {{ hostvars['localhost']['admin_nic_ip'] }}:{{ registry_port }}
       changed_when: true
 

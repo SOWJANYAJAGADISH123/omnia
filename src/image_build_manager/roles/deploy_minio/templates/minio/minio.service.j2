@@ -8,10 +8,8 @@ ContainerName=minio-server
 Image={{ minio_image }}:{{ minio_release_tag }}
 # Volumes
 Volume={{ data_s3_dir }}:/data:Z
-{% if enable_https | bool %}
 # TLS certs (public.crt + private.key). MinIO auto-enables HTTPS on :9000.
 Volume={{ minio_host_certs_dir }}:/certs:Z,ro
-{% endif %}
 
 # Ports
 PublishPort=9000:9000
@@ -21,12 +19,8 @@ PublishPort=9001:9001
 Environment=MINIO_ROOT_USER={{ s3_access_id }}
 Environment=MINIO_ROOT_PASSWORD={{ s3_secret_key }}
 
-# Command to run in container
-{% if enable_https | bool %}
+# Command to run in container (HTTPS: MinIO serves TLS from --certs-dir)
 Exec=server /data --certs-dir /certs --console-address :9001
-{% else %}
-Exec=server /data --console-address :9001
-{% endif %}
 
 [Service]
 Restart=always

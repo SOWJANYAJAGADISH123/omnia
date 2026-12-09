@@ -1,0 +1,76 @@
+# Copyright 2026 Dell Inc. or its subsidiaries. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+---
+# custom_ipxe — build a custom iPXE that embeds the single cluster root CA as its
+# TLS trust anchor, then serve those binaries from the coresmd TFTP root so PXE
+# clients chainload an HTTPS-capable, CA-trusting iPXE.
+#
+# Why custom: stock iPXE (bundled in the coresmd image) does NOT trust our
+# internal cluster CA, so it would reject the HTTPS boot listener and MinIO
+# leaf certs. Embedding the root at build time (make ... TRUST=/CERT=) is the
+# only supported way to make iPXE trust an internal CA. HTTPS is the only
+# transport — there is no toggle.
+
+# Cluster-global PKI (produced by the image_build_manager cluster_ca role).
+omnia_pki_dir: "{{ hostvars['localhost']['omnia_pki_dir'] | default('/opt/omnia/pki') }}"
+cluster_ca_cert: "{{ omnia_pki_dir }}/ca/cluster-root-ca.crt"
+
+# Build workspace and staged output (mounted read-only into the coresmd TFTP
+# container at /tftpboot, overlaying the stock binaries).
+ipxe_build_root: "{{ hostvars['localhost']['omnia_data_path'] | default('/opt/omnia') }}/custom-ipxe"
+ipxe_tftpboot_dir: "{{ omnia_pki_dir }}/ipxe/tftpboot"
+ipxe_build_fingerprint_file: "{{ ipxe_build_root }}/.build-fingerprint"
+
+# Pin iPXE to the SAME upstream tag the coresmd image ships, so the binary
+# matrix and filenames stay identical (only the embedded trust changes).
+ipxe_version: "v2.0.0"
+ipxe_binaries_ref: "main"
+ipxe_upstream_repo: "https://github.com/ipxe/ipxe.git"
+ipxe_binaries_repo: "https://github.com/OpenCHAMI/ipxe-binaries.git"
+
+# Reproducible, OS-independent build toolchain (matches OpenCHAMI CI). Running it
+# in a container means the cross-compilers for all targets are available
+# regardless of the OIM OS.
+ipxe_build_image: "docker.io/library/debian:bookworm"
+
+# coresmd TFTP container (serves /tftpboot). Quadlet file names are globbed at
+# run time; override only if your OpenCHAMI build uses a different name.
+coresmd_quadlet_glob_dirs:
+  - /etc/containers/systemd
+  - /usr/share/containers/systemd
+coresmd_tftp_quadlet_patterns:
+  - "coresmd-coredhcp.container"
+  - "coresmd.container"
+coresmd_tftp_ctr_path: /tftpboot
+
+# Retry / timing
+ipxe_build_retries: 2
+ipxe_build_delay: 20
+ipxe_build_async_timeout: 2400   # iPXE builds for 8 targets can take a while
+ipxe_build_async_poll: 15
+image_pull_retries: 5
+image_pull_delay: 10
+
+# Expected binaries that must exist after a successful build (coresmd serves
+# these by arch); used for the idempotency / completeness check.
+ipxe_expected_binaries:
+  - ipxe-i386.kpxe
+  - ipxe-i386.efi
+  - ipxe-x86_64.efi
+  - snponly-x86_64.efi
+  - undionly.kpxe
+  - ipxe-arm32.efi
+  - ipxe-arm64.efi
+  - snponly-arm64.efi
+  - config.ipxe

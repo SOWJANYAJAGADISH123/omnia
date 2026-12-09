@@ -7,19 +7,13 @@ host_bucket = {{ s3_configurations.endpoint_url | regex_replace('^https?://', ''
 use_https = {{ 'True' if s3_configurations.endpoint_url.startswith('https') else 'False' }}
 check_ssl_certificate = False
 check_ssl_hostname = False
-{% elif enable_https | bool %}
+{% else %}
 host_base = {{ admin_nic_ip }}:9000
 host_bucket = {{ admin_nic_ip }}:9000
 use_https = True
 check_ssl_certificate = True
 check_ssl_hostname = True
 ca_certs_file = {{ cluster_ca_cert }}
-{% else %}
-host_base = {{ admin_nic_ip }}:9000
-host_bucket = {{ admin_nic_ip }}:9000
-use_https = False
-check_ssl_certificate = False
-check_ssl_hostname = False
 {% endif %}
 signature_v2 = False
 bucket_location = us-east-1

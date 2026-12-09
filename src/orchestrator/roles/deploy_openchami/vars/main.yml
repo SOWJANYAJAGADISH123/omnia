@@ -133,8 +133,9 @@ ochami_pip_packages:
 # via Podman DNS names on internal networks and do NOT need host
 # firewall exposure.
 tcp_ports:
-  - 8443    # HAProxy HTTPS gateway (OpenCHAMI API)
-  - 8081    # HAProxy HTTP / boot-service iPXE scripts
+  - 8443    # HAProxy HTTPS gateway (OpenCHAMI API, TLS 1.3)
+  - 8081    # HAProxy HTTP / boot-service iPXE scripts (internal/legacy)
+  - "{{ boot_port }}"   # HAProxy TLS 1.2 boot listener (iPXE bootscript + metadata)
 udp_ports:
   - 67      # CoreDHCP server
   - 68      # CoreDHCP client replies
@@ -157,6 +158,7 @@ podman_zone_tcp_ports:
   - 53      # DNS resolution (CoreDNS)
   - 8443    # HAProxy HTTPS (containers reaching the API gateway)
   - 8081    # Boot-service HTTP (CoreDHCP fetches iPXE scripts)
+  - "{{ boot_port }}"   # HAProxy TLS 1.2 boot listener
   - 5432    # PostgreSQL (container-to-container via bridge)
   - 27779   # SMD (container-to-container via bridge)
 podman_zone_udp_ports:
@@ -190,6 +192,30 @@ coredhcp_tmp_lease_duration: "5m"
 coredhcp_cache_validity: "30s"
 coredhcp_custom_ipxe: "default"
 coredhcp_tftp_single_port_mode: true
+
+# -------------------------------------------------------------------
+# HTTPS boot path — single cluster CA (no HTTP, no toggle)
+# -------------------------------------------------------------------
+# Cluster-global PKI produced by the image_build_manager cluster_ca role and
+# reused here (same root embedded in the custom iPXE and baked into the image).
+omnia_pki_dir: "{{ hostvars['localhost']['omnia_pki_dir'] | default('/opt/omnia/pki') }}"
+cluster_ca_cert: "{{ omnia_pki_dir }}/ca/cluster-root-ca.crt"
+# Boot leaf (fullchain + key, HAProxy-style) issued from the cluster root for the
+# TLS 1.2 boot listener. SAN covers the OIM FQDN + admin IP (== cluster_boot_ip).
+cluster_boot_leaf_pem: "{{ omnia_pki_dir }}/boot/boot.pem"
+# Dedicated, container-readable dir holding ONLY the boot leaf PEM, mounted into
+# the haproxy container (quadlet drop-in) at haproxy_boot_cert_ctr_dir. Kept
+# separate from the 0700 PKI service dirs so the non-root haproxy user can read
+# it (same model as the acme-managed haproxy-certs volume).
+haproxy_boot_cert_dir: "{{ omnia_pki_dir }}/haproxy-boot"
+haproxy_boot_cert_ctr_dir: /etc/haproxy/boot-certs
+# Dedicated TLS 1.2 listener port for iPXE (iPXE cannot speak the TLS 1.3 :8443
+# edge). Nodes reach the bootscript + metadata here over verified HTTPS.
+boot_port: 8082
+# Canonical node-facing base URL for the boot path. IP-based (no new DNS
+# dependency; routable from every provisioning subnet) and verified because the
+# boot leaf carries the admin IP as an iPAddress SAN (iPXE v2.0.0 matches it).
+boot_base_url: "https://{{ cluster_boot_ip }}:{{ boot_port }}"
 
 # Centralized failure messages
 pg_init_script_fail_msg: >-

@@ -64,8 +64,24 @@
          if hostvars['localhost']['standalone_mode'] | default(false) | bool
          else hostvars['localhost']['oim_hostname'] }}
 
-- name: Configure regctl to use HTTP for local registry
-  ansible.builtin.command: "{{ regctl_bin_path | quote }} registry set --tls disabled {{ _aarch64_registry_host | quote }}:5000"
+# The local OCI registry serves the single cluster-CA leaf over HTTPS, so the
+# remote aarch64 build node must trust the cluster root before using regctl.
+- name: Install cluster root CA into the aarch64 node trust store
+  ansible.builtin.copy:
+    src: "{{ hostvars['localhost']['omnia_pki_dir'] | default('/opt/omnia/pki') }}/ca/cluster-root-ca.crt"
+    dest: /etc/pki/ca-trust/source/anchors/omnia-cluster-ca.crt
+    mode: "0644"
+  register: _aarch64_ca_anchor
+  become: true
+
+- name: Rebuild aarch64 node CA trust bundle
+  ansible.builtin.command: update-ca-trust extract
+  when: _aarch64_ca_anchor is changed
+  changed_when: true
+  become: true
+
+- name: Configure regctl to use TLS (verified) for local registry
+  ansible.builtin.command: "{{ regctl_bin_path | quote }} registry set --tls enabled {{ _aarch64_registry_host | quote }}:5000"
   register: regctl_result
   changed_when: regctl_result.rc == 0
   become: true

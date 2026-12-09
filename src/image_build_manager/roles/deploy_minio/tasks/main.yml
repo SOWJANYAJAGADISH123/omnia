@@ -78,46 +78,43 @@
   when: s3_configurations.provider | default('minio') != 'powerscale'
   block:
     # Stage TLS material into the MinIO --certs-dir. Idempotent, and done even
-    # when the container is already running so a HTTP->HTTPS toggle flip or a
-    # cert rotation is picked up (the restart-on-change task below applies it).
+    # when the container is already running so a cert rotation is picked up (the
+    # restart-on-change task below applies it).
     # public.crt MUST be the leaf+root fullchain; private.key the leaf key.
-    - name: Stage MinIO TLS certificates (HTTPS mode)
-      when: enable_https | bool
-      block:
-        - name: Create MinIO certs directory
-          ansible.builtin.file:
-            path: "{{ minio_host_certs_dir }}"
-            state: directory
-            mode: "0700"
+    - name: Create MinIO certs directory
+      ansible.builtin.file:
+        path: "{{ minio_host_certs_dir }}"
+        state: directory
+        mode: "0700"
 
-        - name: Verify MinIO leaf certificate exists (cluster_ca must run first)
-          ansible.builtin.stat:
-            path: "{{ minio_leaf_dir }}/minio-fullchain.crt"
-          register: _minio_leaf_stat
+    - name: Verify MinIO leaf certificate exists (cluster_ca must run first)
+      ansible.builtin.stat:
+        path: "{{ minio_leaf_dir }}/minio-fullchain.crt"
+      register: _minio_leaf_stat
 
-        - name: Fail early if MinIO leaf certificate is missing
-          ansible.builtin.fail:
-            msg: >-
-              enable_https is true but {{ minio_leaf_dir }}/minio-fullchain.crt
-              is missing. Run the cluster_ca role first (it is wired into the
-              prepare playbook before deploy_minio).
-          when: not _minio_leaf_stat.stat.exists
+    - name: Fail early if MinIO leaf certificate is missing
+      ansible.builtin.fail:
+        msg: >-
+          {{ minio_leaf_dir }}/minio-fullchain.crt is missing. The cluster_ca
+          role must run before deploy_minio (it is wired into the prepare
+          playbook ahead of deploy_minio). Re-run the prepare playbook.
+      when: not _minio_leaf_stat.stat.exists
 
-        - name: Install MinIO public certificate (leaf + root fullchain)
-          ansible.builtin.copy:
-            src: "{{ minio_leaf_dir }}/minio-fullchain.crt"
-            dest: "{{ minio_host_certs_dir }}/public.crt"
-            remote_src: true
-            mode: "0644"
-          register: _minio_pubcrt
+    - name: Install MinIO public certificate (leaf + root fullchain)
+      ansible.builtin.copy:
+        src: "{{ minio_leaf_dir }}/minio-fullchain.crt"
+        dest: "{{ minio_host_certs_dir }}/public.crt"
+        remote_src: true
+        mode: "0644"
+      register: _minio_pubcrt
 
-        - name: Install MinIO private key
-          ansible.builtin.copy:
-            src: "{{ minio_leaf_dir }}/minio.key"
-            dest: "{{ minio_host_certs_dir }}/private.key"
-            remote_src: true
-            mode: "0600"
-          register: _minio_privkey
+    - name: Install MinIO private key
+      ansible.builtin.copy:
+        src: "{{ minio_leaf_dir }}/minio.key"
+        dest: "{{ minio_host_certs_dir }}/private.key"
+        remote_src: true
+        mode: "0600"
+      register: _minio_privkey
 
     - name: Create MinIO S3 data directory
       ansible.builtin.file:
@@ -156,7 +153,7 @@
         enabled: true
 
     # Restart MinIO only if the quadlet or TLS material actually changed
-    # (HTTP<->HTTPS toggle flip or cert rotation). Keeps runs idempotent.
+    # (cert rotation). Keeps runs idempotent.
     - name: Restart MinIO to apply configuration/cert changes
       ansible.builtin.systemd_service:
         name: minio
@@ -176,16 +173,16 @@
         - minio_container_status.containers | length > 0
         - minio_container_status.containers[0].State.Status == 'running'
 
-    # Health check honours the active scheme. We hit localhost (which is a SAN on
-    # the MinIO leaf) and verify against the cluster root, so there is no DNS
-    # dependency for this OIM-local check.
+    # Health check over HTTPS. We hit localhost (which is a SAN on the MinIO
+    # leaf) and verify against the cluster root, so there is no DNS dependency
+    # for this OIM-local check.
     - name: Wait for MinIO health endpoint to be ready
       ansible.builtin.uri:
         url: "{{ minio_scheme }}://localhost:{{ minio_port }}/minio/health/live"
         method: GET
         status_code: 200
-        validate_certs: "{{ enable_https | bool }}"
-        ca_path: "{{ cluster_ca_cert if enable_https | bool else omit }}"
+        validate_certs: true
+        ca_path: "{{ cluster_ca_cert }}"
       register: minio_health
       retries: "{{ health_check_retries }}"
       delay: "{{ health_check_delay }}"

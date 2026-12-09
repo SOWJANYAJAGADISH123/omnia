@@ -40,7 +40,9 @@
     msg: "{{ regctl_not_found_fail_msg }}"
   when: not _regctl_stat.stat.exists
 
-- name: Ensure regctl TLS disabled for registry_host
+# The registry serves the cluster-CA leaf and the cluster root is in the OIM
+# system trust store (installed by cluster_ca), so regctl verifies TLS.
+- name: Ensure regctl TLS enabled (verified) for registry_host
   ansible.builtin.command:
-    cmd: "/usr/local/bin/regctl registry set --tls disabled {{ registry_host }}:5000"
+    cmd: "/usr/local/bin/regctl registry set --tls enabled {{ registry_host }}:5000"
   changed_when: false

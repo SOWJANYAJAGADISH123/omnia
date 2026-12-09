@@ -1,0 +1,84 @@
+# Copyright 2026 Dell Inc. or its subsidiaries. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License").
+---
+# Overlay the custom (CA-embedded) iPXE binaries onto the coresmd TFTP root via a
+# Quadlet drop-in, so PXE clients TFTP our binaries instead of the stock ones
+# baked into the coresmd image at /tftpboot.
+
+- name: Discover coresmd TFTP quadlet files
+  ansible.builtin.find:
+    paths: "{{ coresmd_quadlet_glob_dirs }}"
+    patterns: "{{ coresmd_tftp_quadlet_patterns }}"
+    file_type: file
+  register: _coresmd_quadlets
+
+- name: Fail if no coresmd TFTP quadlet was found
+  ansible.builtin.fail:
+    msg: >-
+      Could not find a coresmd TFTP quadlet ({{ coresmd_tftp_quadlet_patterns | join(', ') }})
+      under {{ coresmd_quadlet_glob_dirs | join(', ') }}. OpenCHAMI must be
+      deployed (its coresmd container serves /tftpboot) before the custom iPXE
+      can be wired in. If your build uses a different quadlet name, override
+      coresmd_tftp_quadlet_patterns.
+  when: _coresmd_quadlets.files | length == 0
+
+- name: Create Quadlet drop-in directories for coresmd TFTP containers
+  ansible.builtin.file:
+    path: "{{ item.path | dirname }}/{{ item.path | basename }}.d"
+    state: directory
+    mode: "0755"
+  loop: "{{ _coresmd_quadlets.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+# Place drop-ins only in /etc (writable, overrides /usr/share). If a match was
+# found under /usr/share, mirror the quadlet's drop-in into /etc so systemd picks
+# it up without modifying RPM-owned files.
+- name: Install coresmd TFTP overlay drop-in (mount custom /tftpboot)
+  ansible.builtin.copy:
+    dest: >-
+      {{ (item.path | dirname == '/usr/share/containers/systemd')
+         | ternary('/etc/containers/systemd', item.path | dirname) }}/{{ item.path | basename }}.d/omnia-ipxe.conf
+    content: |
+      # Managed by Omnia custom_ipxe role — overlay CA-embedded iPXE binaries.
+      [Container]
+      Volume={{ ipxe_tftpboot_dir }}:{{ coresmd_tftp_ctr_path }}:ro,Z
+    mode: "0644"
+  loop: "{{ _coresmd_quadlets.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  register: _coresmd_dropins
+
+- name: Ensure the /etc drop-in dir exists for /usr/share quadlets
+  ansible.builtin.file:
+    path: "/etc/containers/systemd/{{ item.path | basename }}.d"
+    state: directory
+    mode: "0755"
+  loop: "{{ _coresmd_quadlets.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  when: item.path | dirname == '/usr/share/containers/systemd'
+
+- name: Reload systemd so Quadlet regenerates the coresmd unit(s)
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: _coresmd_dropins is changed
+
+- name: Restart coresmd TFTP container(s) to pick up the custom iPXE mount
+  ansible.builtin.systemd_service:
+    name: "{{ (item.path | basename | splitext | first) }}.service"
+    state: restarted
+  loop: "{{ _coresmd_quadlets.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  when: _coresmd_dropins is changed
+  register: _coresmd_restart
+  failed_when: false
+
+- name: Report custom iPXE overlay result
+  ansible.builtin.debug:
+    msg: >-
+      Custom iPXE staged at {{ ipxe_tftpboot_dir }} and mounted at
+      {{ coresmd_tftp_ctr_path }} in:
+      {{ _coresmd_quadlets.files | map(attribute='path') | map('basename') | list }}

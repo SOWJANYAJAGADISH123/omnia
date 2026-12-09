@@ -22,11 +22,9 @@
 # domain (it reads cluster_ca_cert from the cluster-global omnia_pki_dir), so
 # iPXE and the node image trust store embed exactly one anchor.
 #
-# Everything here is a no-op unless enable_https is true (design §19.2 toggle).
-
-# Master toggle — default false => zero behaviour change until explicitly enabled
-# (pass -e enable_https=true, or set enable_https in the image build config).
-enable_https: "{{ hostvars['localhost']['enable_https'] | default(false) | bool }}"
+# HTTPS is the single, default transport for the whole boot/build chain: there
+# is no HTTP fall-back and no user-facing toggle. This role always runs and
+# always produces the cluster PKI.
 
 # Cluster-global PKI location — readable by BOTH image_build_manager and
 # orchestrator so the single root is shared across domains.
