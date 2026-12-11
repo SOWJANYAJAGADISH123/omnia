@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import os
 from logging import Logger
 from typing import Any
 
@@ -67,6 +68,37 @@ def _validate_removed_boot_kernel_params(
         record_error(errors, logger, msg.functional_group_removed_boot_kernel_params_msg())
 
 
+def _validate_prebuilt_image_source(
+    config_data: dict[str, Any], errors: list[str], logger: Logger | None
+) -> None:
+    """Validate prebuilt-image mode inputs (design section 14).
+
+    - image_source must be 'built' (default) or 'prebuilt'.
+    - When 'prebuilt', prebuilt_image_ca must be a non-empty list of existing
+      PEM files: without the user CA the orchestrator cannot verify the user's
+      artifact endpoints (legs 2 and 4) and would be forced back to insecure TLS.
+    """
+    image_source = config_data.get("image_source", "built")
+    if image_source not in ("built", "prebuilt"):
+        record_error(errors, logger, msg.image_source_invalid_msg(image_source))
+        return
+
+    prebuilt_ca = config_data.get("prebuilt_image_ca", []) or []
+    if image_source != "prebuilt":
+        return
+
+    if not isinstance(prebuilt_ca, list) or len(prebuilt_ca) == 0:
+        record_error(errors, logger, msg.prebuilt_ca_required_msg())
+        return
+
+    for ca_path in prebuilt_ca:
+        if not isinstance(ca_path, str) or not ca_path.strip():
+            record_error(errors, logger, msg.prebuilt_ca_required_msg())
+            continue
+        if not os.path.isfile(ca_path):
+            record_error(errors, logger, msg.prebuilt_ca_missing_msg(ca_path))
+
+
 def validate(
     config_data: dict[str, Any],
     input_project_dir: str,
@@ -88,4 +120,5 @@ def validate(
     _validate_default_lease_time(config_data, errors, logger)
     _validate_s3_config(config_data, errors, logger)
     _validate_removed_boot_kernel_params(config_data, errors, logger)
+    _validate_prebuilt_image_source(config_data, errors, logger)
     return errors

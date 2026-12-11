@@ -47,6 +47,12 @@
             "description": "Where to source functional groups: 'config' derives groups from package_groups.yml keys; 'catalog' resolves groups and packages from catalog JSON (CATALOG_FILE_PATH env var).",
             "default": "config"
         },
+        "image_extra_ca_anchors": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Optional list of absolute PEM paths (on the build host) of ADDITIONAL CA roots to bake into the built image's trust store, alongside this cluster's own root. Use this for cross-cluster / prebuilt-image interop: e.g. when images built here will be consumed by a DIFFERENT Omnia orchestrator, add that orchestrator's cluster root so the node's cloud-init can verify the remote metadata service (design section 14, leg 5). Empty by default.",
+            "default": []
+        },
         "build_image": {
             "type": "object",
             "description": "Build concurrency and timeout settings.",

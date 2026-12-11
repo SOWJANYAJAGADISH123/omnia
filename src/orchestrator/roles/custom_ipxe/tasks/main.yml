@@ -36,28 +36,35 @@
     - "{{ ipxe_build_root }}"
     - "{{ ipxe_tftpboot_dir }}"
 
-- name: Stage cluster root CA into the build workspace
-  ansible.builtin.copy:
-    src: "{{ cluster_ca_cert }}"
-    dest: "{{ ipxe_build_root }}/ca.crt"
-    remote_src: true
-    mode: "0644"
-  register: _ipxe_ca_copy
-
-- name: Stage the iPXE build script
-  ansible.builtin.copy:
-    src: build_ipxe.sh
-    dest: "{{ ipxe_build_root }}/build_ipxe.sh"
-    mode: "0755"
-  register: _ipxe_script_copy
+# --- Trust set for the fingerprint ------------------------------------------
+# iPXE always embeds the Omnia cluster root; in prebuilt mode it ALSO embeds the
+# user CA(s) (design §14 dual-anchor). Checksum the SOURCE CA files so a rebuild
+# tracks the full trust set. Done against the source paths (not a staging dir) so
+# the decision is made before any clone/build work.
+- name: Stat prebuilt user CA(s) for the fingerprint
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: >-
+    {{ prebuilt_image_ca | default([])
+       if (image_source | default('built') == 'prebuilt') else [] }}
+  loop_control:
+    label: "{{ item }}"
+  register: _ipxe_prebuilt_ca_stat
 
 # --- Idempotency: only rebuild when inputs change or output is incomplete ----
-- name: Compute desired build fingerprint (CA + iPXE version + script)
+# The build recipe now comes from the ipxe-binaries repo itself (its Hydrunfile),
+# so the fingerprint tracks the repo + ref instead of a local build script.
+- name: Compute desired build fingerprint (trust set + iPXE version + binaries repo/ref)
   ansible.builtin.set_fact:
     _ipxe_fingerprint: >-
       {{ (_ipxe_ca_stat.stat.checksum
+          ~ '|' ~ (_ipxe_prebuilt_ca_stat.results | default([])
+                   | map(attribute='stat.checksum') | select('defined') | list
+                   | sort | join(','))
+          ~ '|' ~ image_source | default('built')
           ~ '|' ~ ipxe_version
-          ~ '|' ~ (lookup('file', role_path ~ '/files/build_ipxe.sh') | hash('sha1')))
+          ~ '|' ~ ipxe_binaries_repo
+          ~ '|' ~ ipxe_binaries_ref)
          | hash('sha1') }}
 
 - name: Read previous build fingerprint
@@ -79,7 +86,12 @@
          or ((_ipxe_prev_fingerprint_raw.content | b64decode | trim) != _ipxe_fingerprint)
          or (_ipxe_staged_stat.results | rejectattr('stat.exists') | list | length > 0) }}
 
-- name: Build custom iPXE (embeds the cluster root CA)
+# Build iPXE by running the ipxe-binaries repo's OWN Hydrunfile with
+# IPXE_TRUST_CA (the opt-in, upstream-contributed env var), so Omnia embeds the
+# cluster CA using the official build recipe rather than a bespoke script. Until
+# IPXE_TRUST_CA is merged upstream, ipxe_binaries_repo points at the fork that
+# carries it (OpenCHAMI/ipxe-binaries#5).
+- name: Build custom iPXE via the ipxe-binaries Hydrunfile (embeds the trust anchors)
   when: _ipxe_need_build | bool
   block:
     - name: Pre-pull the iPXE build toolchain image
@@ -91,18 +103,84 @@
       delay: "{{ image_pull_delay }}"
       until: _ipxe_image_pull is succeeded
 
-    - name: Run the containerized iPXE build
+    - name: Clone the ipxe-binaries repo (carries the Hydrunfile + IPXE_TRUST_CA)
+      ansible.builtin.git:
+        repo: "{{ ipxe_binaries_repo }}"
+        version: "{{ ipxe_binaries_ref }}"
+        dest: "{{ ipxe_binaries_clone_dir }}"
+        force: true
+        single_branch: true
+        depth: 1
+      register: _ipxe_binaries_clone
+      retries: "{{ ipxe_build_retries }}"
+      delay: "{{ ipxe_build_delay }}"
+      until: _ipxe_binaries_clone is succeeded
+
+    # Stage the trust anchors INSIDE the clone, because the clone is what gets
+    # mounted at /work in the build container; IPXE_TRUST_CA then references them
+    # as /work/<name>. Clean stale user CAs first so dropping a prebuilt source
+    # does not leave a stale anchor trusted by iPXE.
+    - name: Stage cluster root CA into the clone (always-embedded anchor)
+      ansible.builtin.copy:
+        src: "{{ cluster_ca_cert }}"
+        dest: "{{ ipxe_binaries_clone_dir }}/ca.crt"
+        remote_src: true
+        mode: "0644"
+
+    - name: Find stale prebuilt user CAs in the clone
+      ansible.builtin.find:
+        paths: "{{ ipxe_binaries_clone_dir }}"
+        patterns: "ca-prebuilt-*.crt"
+        file_type: file
+      register: _ipxe_clone_stale_cas
+
+    - name: Remove stale prebuilt user CAs from the clone
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ _ipxe_clone_stale_cas.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+
+    - name: Stage prebuilt user CA(s) into the clone (dual-anchor, design §14)
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ ipxe_binaries_clone_dir }}/ca-prebuilt-{{ loop_index }}.crt"
+        remote_src: true
+        mode: "0644"
+      loop: "{{ prebuilt_image_ca | default([]) }}"
+      loop_control:
+        index_var: loop_index
+        label: "{{ item }}"
+      when:
+        - image_source | default('built') == 'prebuilt'
+        - prebuilt_image_ca | default([]) | length > 0
+
+    - name: Enumerate staged trust anchors in the clone
+      ansible.builtin.find:
+        paths: "{{ ipxe_binaries_clone_dir }}"
+        patterns: "ca.crt,ca-prebuilt-*.crt"
+        file_type: file
+      register: _ipxe_clone_cas
+
+    # Comma-separated list of in-container paths for IPXE_TRUST_CA.
+    - name: Compute the IPXE_TRUST_CA value (/work paths)
+      ansible.builtin.set_fact:
+        _ipxe_trust_ca_arg: >-
+          {{ _ipxe_clone_cas.files | map(attribute='path') | map('basename')
+             | sort | map('regex_replace', '^', '/work/') | join(',') }}
+
+    - name: Run the ipxe-binaries Hydrunfile build (IPXE_TRUST_CA embeds our CA)
       ansible.builtin.command:
         cmd: >-
           podman run --rm
           --network host
           -e IPXE_VERSION={{ ipxe_version | quote }}
-          -e IPXE_BINARIES_REF={{ ipxe_binaries_ref | quote }}
-          -e IPXE_UPSTREAM_REPO={{ ipxe_upstream_repo | quote }}
-          -e IPXE_BINARIES_REPO={{ ipxe_binaries_repo | quote }}
-          -v {{ ipxe_build_root }}:/work:Z
+          -e IPXE_TRUST_CA={{ _ipxe_trust_ca_arg | quote }}
+          -v {{ ipxe_binaries_clone_dir }}:/work:Z
+          -w /work
           {{ ipxe_build_image }}
-          bash /work/build_ipxe.sh
+          bash Hydrunfile c
       register: _ipxe_build
       changed_when: true
       async: "{{ ipxe_build_async_timeout }}"
@@ -111,29 +189,41 @@
       delay: "{{ ipxe_build_delay }}"
       until: _ipxe_build is succeeded
 
-    - name: Verify the build produced every expected binary
+    - name: Fail if the Hydrunfile did not produce the release tarball
       ansible.builtin.stat:
-        path: "{{ ipxe_build_root }}/out/tftpboot/{{ item }}"
+        path: "{{ ipxe_binaries_clone_dir }}/out/ipxe.tar.gz"
+      register: _ipxe_tarball_stat
+
+    - name: Assert the iPXE tarball exists
+      ansible.builtin.fail:
+        msg: >-
+          The ipxe-binaries Hydrunfile build did not produce out/ipxe.tar.gz in
+          {{ ipxe_binaries_clone_dir }}. Check the podman build output above.
+      when: not _ipxe_tarball_stat.stat.exists
+
+    # The Hydrunfile tars the binaries at the archive root, matching the layout
+    # coresmd serves from /tftpboot — so extract straight into the TFTP overlay.
+    - name: Extract built iPXE binaries into the TFTP staging dir
+      ansible.builtin.unarchive:
+        src: "{{ ipxe_binaries_clone_dir }}/out/ipxe.tar.gz"
+        dest: "{{ ipxe_tftpboot_dir }}"
+        remote_src: true
+
+    - name: Verify every expected binary is present after extraction
+      ansible.builtin.stat:
+        path: "{{ ipxe_tftpboot_dir }}/{{ item }}"
       loop: "{{ ipxe_expected_binaries }}"
       register: _ipxe_built_stat
 
     - name: Fail if the build is incomplete
       ansible.builtin.fail:
         msg: >-
-          Custom iPXE build did not produce {{ item.item }}. Check the build
-          output above (podman run of build_ipxe.sh).
+          Custom iPXE build did not produce {{ item.item }} (from the
+          ipxe-binaries Hydrunfile tarball). Check the podman build output above.
       loop: "{{ _ipxe_built_stat.results }}"
       loop_control:
         label: "{{ item.item }}"
       when: not item.stat.exists
-
-    - name: Publish built iPXE binaries into the TFTP staging dir
-      ansible.builtin.copy:
-        src: "{{ ipxe_build_root }}/out/tftpboot/{{ item }}"
-        dest: "{{ ipxe_tftpboot_dir }}/{{ item }}"
-        remote_src: true
-        mode: "0644"
-      loop: "{{ ipxe_expected_binaries }}"
 
     - name: Record the build fingerprint
       ansible.builtin.copy:

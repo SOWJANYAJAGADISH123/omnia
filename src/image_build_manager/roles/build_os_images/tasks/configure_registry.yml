@@ -46,3 +46,63 @@
   ansible.builtin.command:
     cmd: "/usr/local/bin/regctl registry set --tls enabled {{ registry_host }}:5000"
   changed_when: false
+
+# The image builder container pushes to this registry over HTTPS using the
+# containers/image library. That library trusts a per-registry CA at
+# /etc/containers/certs.d/<host>:<port>/ca.crt, which is mounted into the
+# builder (see build_certs_d_dir in vars/main.yml). Stage the single cluster
+# root there so the push verifies regardless of the builder base OS. This is
+# more reliable than overriding the system CA bundle, because Go selects the
+# system trust file by distro-specific path order inside the builder image.
+- name: Ensure per-registry certs.d directory for the build container
+  ansible.builtin.file:
+    path: "{{ build_certs_d_dir }}/{{ registry_host }}:5000"
+    state: directory
+    mode: "0755"
+
+- name: Stage cluster root CA as the registry trust anchor (certs.d)
+  ansible.builtin.copy:
+    src: "{{ cluster_ca_cert }}"
+    dest: "{{ build_certs_d_dir }}/{{ registry_host }}:5000/ca.crt"
+    remote_src: true
+    mode: "0644"
+
+# Extra CA anchors to bake into the built image (prebuilt interop, design §14
+# leg 5). Assemble the operator-provided anchors into one dir that the base
+# builder mounts at image_extra_ca_ctr_dir; the base image's CA command copies
+# them into the image trust store. Re-stage each run so removing an anchor from
+# image_build_config.yml also removes it from the next build.
+- name: Prepare extra image CA anchor staging (prebuilt interop)
+  when: image_extra_ca_anchors | default([]) | length > 0
+  block:
+    - name: Ensure extra image CA staging dir exists
+      ansible.builtin.file:
+        path: "{{ image_extra_ca_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Find previously staged extra image CA anchors
+      ansible.builtin.find:
+        paths: "{{ image_extra_ca_dir }}"
+        patterns: "extra-ca-*.crt"
+        file_type: file
+      register: _prev_extra_ca
+
+    - name: Remove stale extra image CA anchors
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ _prev_extra_ca.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+
+    - name: Stage each extra image CA anchor
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ image_extra_ca_dir }}/extra-ca-{{ idx }}.crt"
+        remote_src: true
+        mode: "0644"
+      loop: "{{ image_extra_ca_anchors }}"
+      loop_control:
+        index_var: idx
+        label: "{{ item }}"

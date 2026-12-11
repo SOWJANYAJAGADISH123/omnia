@@ -107,3 +107,28 @@ repo_manager_output_path: ""
 # When enabled, DCGM will be installed on Slurm compute nodes with NVIDIA GPUs.
 # Default: true
 dcgm_enabled: true
+
+#### Optional — Prebuilt image mode (design section 14)
+# Where the boot artifacts (kernel/initrd/rootfs) come from.
+#   "built"    — (default) images built by Omnia image_build_manager and served
+#                by the cluster MinIO under the single cluster CA.
+#   "prebuilt" — kernel/initrd/rootfs are hosted by an EXTERNAL, user-owned HTTPS
+#                endpoint whose URLs you place in build_status.yml (point
+#                image_build_manager_output_path at that file). Those artifacts
+#                are signed by the user's OWN CA, not the Omnia cluster CA. In
+#                this mode the orchestrator embeds the user CA(s) below alongside
+#                the Omnia cluster root into the custom iPXE build AND the OIM
+#                trust store, so iPXE and the pre-flight check verify the user's
+#                endpoints. Rebuild iPXE (orchestrator --tags deploy) after any
+#                change here.
+# Default: "built"
+image_source: "built"
+
+#### Optional — required when image_source is "prebuilt"
+# List of absolute PEM paths (on the OIM) of the user CA root(s) that signed the
+# prebuilt artifact endpoints. Supports multiple CAs / multiple prebuilt sources.
+# Example:
+#   prebuilt_image_ca:
+#     - /opt/omnia/pki/prebuilt/cluster79-root-ca.crt
+# Default: [] (empty — only valid when image_source is "built")
+prebuilt_image_ca: []

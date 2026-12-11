@@ -26,6 +26,14 @@
 omnia_pki_dir: "{{ hostvars['localhost']['omnia_pki_dir'] | default('/opt/omnia/pki') }}"
 cluster_ca_cert: "{{ omnia_pki_dir }}/ca/cluster-root-ca.crt"
 
+# Prebuilt mode (design section 14): when image_source is 'prebuilt', the user's
+# artifact endpoints are signed by the user's own CA(s). iPXE must be DUAL-ANCHOR
+# — it embeds the Omnia cluster root (always, for the boot listener) PLUS each
+# user CA (so it can verify the user's kernel/initrd over HTTPS). These are read
+# from the facts published by orchestrator_setup.
+image_source: "{{ hostvars['localhost']['image_source'] | default('built') }}"
+prebuilt_image_ca: "{{ hostvars['localhost']['prebuilt_image_ca'] | default([]) }}"
+
 # Build workspace and staged output (mounted read-only into the coresmd TFTP
 # container at /tftpboot, overlaying the stock binaries).
 ipxe_build_root: "{{ hostvars['localhost']['omnia_data_path'] | default('/opt/omnia') }}/custom-ipxe"
@@ -35,9 +43,21 @@ ipxe_build_fingerprint_file: "{{ ipxe_build_root }}/.build-fingerprint"
 # Pin iPXE to the SAME upstream tag the coresmd image ships, so the binary
 # matrix and filenames stay identical (only the embedded trust changes).
 ipxe_version: "v2.0.0"
-ipxe_binaries_ref: "main"
-ipxe_upstream_repo: "https://github.com/ipxe/ipxe.git"
-ipxe_binaries_repo: "https://github.com/OpenCHAMI/ipxe-binaries.git"
+
+# iPXE binaries source. Omnia builds the ipxe-binaries repo's OWN Hydrunfile and
+# passes IPXE_TRUST_CA (the opt-in env var contributed upstream) so the official
+# build embeds this cluster's CA — Omnia no longer maintains a bespoke build
+# script. Until the IPXE_TRUST_CA change is merged upstream
+# (OpenCHAMI/ipxe-binaries#5), point at the fork that carries it. Once merged,
+# switch ipxe_binaries_repo back to
+# "https://github.com/OpenCHAMI/ipxe-binaries.git" and ipxe_binaries_ref to the
+# released tag — no other change needed.
+ipxe_binaries_repo: "https://github.com/SOWJANYAJAGADISH123/ipxe-binaries.git"
+ipxe_binaries_ref: "feat/embed-trust-ca"
+
+# Local clone of the ipxe-binaries repo. It is mounted into the build container
+# at /work; the repo's Hydrunfile builds iPXE and writes out/ipxe.tar.gz there.
+ipxe_binaries_clone_dir: "{{ ipxe_build_root }}/ipxe-binaries"
 
 # Reproducible, OS-independent build toolchain (matches OpenCHAMI CI). Running it
 # in a container means the cross-compilers for all targets are available

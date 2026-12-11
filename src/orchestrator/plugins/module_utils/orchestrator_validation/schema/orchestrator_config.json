@@ -50,6 +50,18 @@
       "type": "boolean",
       "description": "Enable NVIDIA DCGM (Data Center GPU Manager) installation on GPU nodes. DCGM is part of the CUDA toolkit and provides GPU monitoring and management capabilities.",
       "default": true
+    },
+    "image_source": {
+      "type": "string",
+      "enum": ["built", "prebuilt"],
+      "description": "Where the boot artifacts come from. 'built' (default): images built by Omnia image_build_manager and served by the cluster MinIO under the single cluster CA. 'prebuilt': kernel/initrd/rootfs are hosted by an external, user-owned HTTPS endpoint (URLs in build_status.yml) and signed by the user's own CA; the orchestrator becomes a build-independent consumer and embeds the user CA(s) alongside the cluster root in iPXE and the OIM trust store (design section 14).",
+      "default": "built"
+    },
+    "prebuilt_image_ca": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Only used when image_source is 'prebuilt'. List of absolute PEM paths (on the OIM) of the user CA root(s) that signed the prebuilt artifact endpoints. Each is embedded into the custom iPXE TRUST bundle (so iPXE verifies the user's kernel/initrd) and installed into the OIM trust store (so the orchestrator's pre-flight HEAD check verifies). Supports multiple CAs / multiple prebuilt sources.",
+      "default": []
     }
   },
   "required": [

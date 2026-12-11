@@ -92,6 +92,22 @@ functional_groups_source: "catalog"
 
 
 # ---------------------------------------------------------------------------
+# 4b. Extra image CA anchors (cross-cluster / prebuilt interop) — OPTIONAL
+# ---------------------------------------------------------------------------
+# Additional CA root certificate(s) to bake into the built image's trust store,
+# ALONGSIDE this cluster's own root. Use this when the images built here will be
+# consumed by a DIFFERENT Omnia orchestrator (prebuilt-image mode): add that
+# orchestrator's cluster root here so the booted node's cloud-init can verify
+# that orchestrator's metadata service over HTTPS (design section 14, leg 5).
+# Provide absolute PEM paths present on this build host.
+# Example:
+#   image_extra_ca_anchors:
+#     - /opt/omnia/pki/peer/orchestrator-cluster-root-ca.crt
+# Default: [] (empty — normal single-cluster builds need nothing here)
+image_extra_ca_anchors: []
+
+
+# ---------------------------------------------------------------------------
 # 5. ARM Build Host (aarch64)
 # ---------------------------------------------------------------------------
 # IP address of the ARM admin node for aarch64 image builds.

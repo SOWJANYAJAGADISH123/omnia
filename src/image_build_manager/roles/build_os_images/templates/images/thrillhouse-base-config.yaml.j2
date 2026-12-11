@@ -54,6 +54,14 @@ layer:
       - script: |
           #!/bin/bash
           set -e
+          # Prebuilt interop (design §14 leg 5): bake any extra CA anchors
+          # (e.g. a consuming orchestrator's cluster root) into the image trust
+          # store so the booted node can verify that orchestrator's metadata
+          # service over HTTPS. The dir is empty/absent unless the operator set
+          # image_extra_ca_anchors in image_build_config.yml.
+          if ls {{ image_extra_ca_ctr_dir }}/*.crt >/dev/null 2>&1; then
+            cp {{ image_extra_ca_ctr_dir }}/*.crt /etc/pki/ca-trust/source/anchors/
+          fi
           update-ca-trust extract 2>/dev/null || update-ca-trust || true
           mkdir -p /etc/dracut.conf.d
           cat > /etc/dracut.conf.d/omnia-cluster-ca.conf <<'EOF'

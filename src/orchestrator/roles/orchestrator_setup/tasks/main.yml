@@ -298,7 +298,37 @@
         ) }}
     enable_pxe_boot: >-
       {{ _orch_config.enable_pxe_boot | default(true) | bool }}
+    image_source: >-
+      {{ _orch_config.image_source | default('built') }}
+    prebuilt_image_ca: >-
+      {{ _orch_config.prebuilt_image_ca | default([]) }}
     cacheable: true
+
+# Prebuilt mode (design section 14): the artifacts are hosted by an external,
+# user-owned HTTPS endpoint signed by the user's own CA. Install that CA (or
+# CAs) into the OIM trust store NOW — during the common setup that every phase
+# runs — so BOTH the validate phase (validate_image HEAD, validate_certs: true)
+# and the deploy phase verify the user endpoints instead of skipping TLS.
+# iPXE embedding of the same CA(s) is handled separately by the custom_ipxe role.
+- name: Install prebuilt-image user CA(s) into the OIM trust store
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/pki/ca-trust/source/anchors/omnia-prebuilt-ca-{{ loop_index }}.crt"
+    remote_src: true
+    mode: "0644"
+  loop: "{{ prebuilt_image_ca | default([]) }}"
+  loop_control:
+    index_var: loop_index
+    label: "{{ item }}"
+  register: _prebuilt_ca_anchors
+  when:
+    - image_source | default('built') == 'prebuilt'
+    - prebuilt_image_ca | default([]) | length > 0
+
+- name: Rebuild OIM CA trust bundle for prebuilt user CA(s)
+  ansible.builtin.command: update-ca-trust extract
+  when: _prebuilt_ca_anchors is defined and (_prebuilt_ca_anchors is changed)
+  changed_when: true
 
 # Step 6b: Harden PXE mapping file permissions
 #   The file may have been copied from discovery output with default 0644

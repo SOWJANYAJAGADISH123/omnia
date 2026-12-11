@@ -23,18 +23,22 @@
       coresmd_tftp_quadlet_patterns.
   when: _coresmd_quadlets.files | length == 0
 
+# Place drop-ins only in /etc (writable, overrides /usr/share). If a match was
+# found under /usr/share (RPM-owned), the drop-in dir must be created under /etc
+# so systemd picks it up without modifying RPM-owned files. Create the resolved
+# destination directory FIRST, using the same /etc-or-same-dir logic as the copy
+# below, so the drop-in write never lands in a missing directory.
 - name: Create Quadlet drop-in directories for coresmd TFTP containers
   ansible.builtin.file:
-    path: "{{ item.path | dirname }}/{{ item.path | basename }}.d"
+    path: >-
+      {{ (item.path | dirname == '/usr/share/containers/systemd')
+         | ternary('/etc/containers/systemd', item.path | dirname) }}/{{ item.path | basename }}.d
     state: directory
     mode: "0755"
   loop: "{{ _coresmd_quadlets.files }}"
   loop_control:
     label: "{{ item.path }}"
 
-# Place drop-ins only in /etc (writable, overrides /usr/share). If a match was
-# found under /usr/share, mirror the quadlet's drop-in into /etc so systemd picks
-# it up without modifying RPM-owned files.
 - name: Install coresmd TFTP overlay drop-in (mount custom /tftpboot)
   ansible.builtin.copy:
     dest: >-
@@ -49,16 +53,6 @@
   loop_control:
     label: "{{ item.path | basename }}"
   register: _coresmd_dropins
-
-- name: Ensure the /etc drop-in dir exists for /usr/share quadlets
-  ansible.builtin.file:
-    path: "/etc/containers/systemd/{{ item.path | basename }}.d"
-    state: directory
-    mode: "0755"
-  loop: "{{ _coresmd_quadlets.files }}"
-  loop_control:
-    label: "{{ item.path | basename }}"
-  when: item.path | dirname == '/usr/share/containers/systemd'
 
 - name: Reload systemd so Quadlet regenerates the coresmd unit(s)
   ansible.builtin.systemd_service:

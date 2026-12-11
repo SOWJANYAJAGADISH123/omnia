@@ -1262,6 +1262,35 @@ def functional_group_legacy_kernel_conflict_msg() -> str:
     )
 
 
+def image_source_invalid_msg(value: object) -> str:
+    """Return the invalid image_source error message (design section 14)."""
+    return (
+        f"orchestrator_config.yml: image_source '{value}' is invalid. "
+        "Allowed values are 'built' (Omnia-built images) or 'prebuilt' "
+        "(externally hosted, user-CA-signed artifacts)."
+    )
+
+
+def prebuilt_ca_required_msg() -> str:
+    """Return the missing-prebuilt-CA error message (design section 14)."""
+    return (
+        "orchestrator_config.yml: image_source is 'prebuilt' but "
+        "prebuilt_image_ca is empty. Provide at least one absolute PEM path to "
+        "the user CA root that signed the prebuilt artifact endpoints. Without "
+        "it, iPXE and the OIM cannot verify the user's kernel/initrd/rootfs "
+        "endpoints and TLS verification would have to be disabled."
+    )
+
+
+def prebuilt_ca_missing_msg(ca_path: str) -> str:
+    """Return the prebuilt-CA-file-not-found error message."""
+    return (
+        f"orchestrator_config.yml: prebuilt_image_ca entry '{ca_path}' was not "
+        "found on the OIM. Provide the correct absolute path to the user CA "
+        "root certificate (PEM)."
+    )
+
+
 def functional_group_removed_boot_kernel_params_msg() -> str:
     """Return the removed boot_kernel_params migration error message.
 

@@ -24,9 +24,12 @@
   delay: 10
   until: regctl_download is succeeded
 
+# The local OCI registry serves HTTPS with the cluster-CA leaf (FQDN in its
+# SAN) and the cluster root is in the OIM system trust store (installed by the
+# cluster_ca role in the image_build_manager domain), so regctl verifies TLS.
 - name: Configure regctl  # noqa: command-instead-of-shell
   ansible.builtin.shell: |
-    /usr/local/bin/regctl registry set --tls disabled {{ cluster_name }}.{{ cluster_domain }}:5000
+    /usr/local/bin/regctl registry set --tls enabled {{ cluster_name }}.{{ cluster_domain }}:5000
   changed_when: true
 
 - name: Verify regctl configs  # noqa: command-instead-of-shell
