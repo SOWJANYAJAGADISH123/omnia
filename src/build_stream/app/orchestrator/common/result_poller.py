@@ -55,6 +55,12 @@ from core.jobs.value_objects import JobId, StageName, StageType
 from core.localrepo.entities import PlaybookResult
 from core.localrepo.services import PlaybookQueueResultService
 
+from orchestrator.common.build_status_reader import (
+    BuildStatusError,
+    BuildStatusOci,
+    read_oci_names,
+)
+
 
 # S3 bucket URI used to construct complete image paths stored in
 # ``images.image_name``. The CleanUp API reads this column verbatim
@@ -76,6 +82,7 @@ MAX_JOB_ARTIFACT_BYTES = 5 * 1024 * 1024
 # registered as an ImageGroup with Images.
 CATALOG_METADATA_MISSING = "CATALOG_METADATA_MISSING"
 CATALOG_METADATA_INVALID = "CATALOG_METADATA_INVALID"
+BUILD_STATUS_MISSING = "BUILD_STATUS_MISSING"
 IMAGE_GROUP_REGISTRATION_FAILED = "IMAGE_GROUP_REGISTRATION_FAILED"
 
 _NEW_JOB_HINT = (
@@ -730,6 +737,8 @@ class ResultPoller:
         )
         role_images = catalog_metadata.get("role_images", {})
 
+        oci_names = self._read_build_status_oci(result.job_id, image_group_id, catalog_metadata)
+
         # Create ImageGroup entity
         now = datetime.now(timezone.utc)
         image_group = ImageGroup(
@@ -822,6 +831,7 @@ class ResultPoller:
                 image_group_id=image_group_id,
                 role=role_name,
                 image_name=combined_path,
+                oci_image_name=oci_names.names.get(role_name),
                 created_at=now,
             )
             images.append(image)
@@ -878,6 +888,46 @@ class ResultPoller:
             f"'{image_group_id}' with {len(images)} images (status=BUILT).",
             job_id=str(result.job_id),
         )
+
+    @staticmethod
+    def _read_build_status_oci(job_id, image_group_id: str, catalog_metadata: dict) -> BuildStatusOci:
+        """Read the OCI image names of a catalog run from its composite-id build_status.yml.
+
+        Config-mode runs have no composite-id file and skip the read.
+
+        Args:
+            job_id: Job identifier, for log correlation.
+            image_group_id: Composite image group id, which names the output directory.
+            catalog_metadata: Catalog metadata of the job.
+
+        Returns:
+            The OCI image names; empty for a config-mode run.
+
+        Raises:
+            ImageRegistrationError: ``BUILD_STATUS_MISSING`` when the file is missing,
+                unreadable, invalid or does not report ``overall_status`` success.
+        """
+        if not (
+            catalog_metadata.get("composite_image_group_id")
+            or catalog_metadata.get("catalog_version")
+            or catalog_metadata.get("version")
+        ):
+            return BuildStatusOci()
+        try:
+            oci_names = read_oci_names(image_group_id)
+        except BuildStatusError as exc:
+            raise ImageRegistrationError(
+                BUILD_STATUS_MISSING,
+                f"The build_status.yml of image group '{image_group_id}' for job {job_id} "
+                f"cannot be used: {exc} {_NEW_JOB_HINT}",
+            ) from exc
+        for warning in oci_names.warnings:
+            log_secure_info(
+                "warning",
+                f"No OCI image name for {warning}; oci_image_name stays null.",
+                job_id=str(job_id),
+            )
+        return oci_names
 
     def _load_catalog_metadata(self, job_id) -> dict:
         """Load catalog metadata artifact persisted by parse-catalog stage.
@@ -1113,22 +1163,11 @@ class ResultPoller:
             return
 
         if result.status == "success":
+            self._retire_cleaned_job(result.job_id)
             self._image_group_repo.update_status(
                 image_group_id=image_group.id,
                 new_status=ImageGroupStatus.CLEANED,
             )
-            try:
-                job = self._job_repo.find_by_id(JobId(result.job_id))
-                if job is not None:
-                    job.tombstone()
-                    self._job_repo.save(job)
-            except Exception as exc:  # pylint: disable=broad-except
-                log_secure_info(
-                    "warning",
-                    f"Cleanup result: failed to tombstone job "
-                    f"job_id={result.job_id}: {exc}",
-                    job_id=str(result.job_id),
-                )
             log_secure_info(
                 "info",
                 f"Cleanup completed: job_id={result.job_id} finalized to "
@@ -1191,6 +1230,27 @@ class ResultPoller:
                 f"job_id={result.job_id}",
                 job_id=str(result.job_id),
             )
+
+    def _retire_cleaned_job(self, job_id) -> None:
+        """Cancel and tombstone the cleaned job before its group is CLEANED.
+
+        A failure is re-raised so the result stays in the queue and is retried
+        while the ImageGroup is still ``CLEANING``.
+        """
+        try:
+            job = self._job_repo.find_by_id(JobId(job_id))
+            if job is not None:
+                JobStateHelper.retire_cleaned_job(self._job_repo, job)
+        except Exception as exc:
+            if getattr(self._job_repo, "session", None):
+                self._job_repo.session.rollback()
+            log_secure_info(
+                "error",
+                f"Cleanup result: failed to cancel and tombstone job "
+                f"job_id={job_id}; the result will be retried: {exc}",
+                job_id=str(job_id),
+            )
+            raise
 
     # ------------------------------------------------------------------
     # S12: Restart completion — persist node_results.json as artifact
