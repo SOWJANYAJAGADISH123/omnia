@@ -19,6 +19,7 @@ Core entry points for the Omnia Infrastructure Manager (OIM).
 | `docs/omnia-env.md` | Environment variable reference |
 | `docs/omnia-setup.md` | Setup script (`omnia.sh`) documentation |
 | `docs/omnia-cli.md` | CLI (`omnia-cli`) documentation |
+| `docs/omnia-pki.md` | Cluster root CA (`--setup-pki`) and leaf signing (`--sign-csr`) |
 
 ---
 
@@ -220,6 +221,22 @@ If any domain fails, execution stops immediately.
 | `repo_manager` | Pulp server for package repos |
 | `image_build_manager` | MinIO S3 storage + container registry |
 | `orchestrator` | OpenLDAP (if enabled), functional groups |
+
+---
+
+## Cluster PKI (`omnia.sh --setup-pki`, `--sign-csr`)
+
+The main domain owns the single **Omnia Cluster Root CA**. It is generated only
+here (automatically by `-s`, or with `--setup-pki`) in
+`$OMNIA_DATA_PATH/pki/ca/` and added to the OIM trust store. Every domain uses
+leaf certificates issued by this root and trusts only this root.
+
+```bash
+./omnia.sh --setup-pki                                              # create the root CA (idempotent)
+./omnia.sh --sign-csr ome --csr /root/ome.csr --san "IP:10.43.2.6"  # leaf for an external server
+```
+
+See [docs/omnia-pki.md](docs/omnia-pki.md).
 
 ---
 

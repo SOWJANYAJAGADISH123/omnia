@@ -1039,6 +1039,83 @@ run_domain() {
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Cluster PKI (main domain)
+# The single Omnia cluster root CA is generated ONLY by the main domain.
+# Every domain issues or obtains leaf certificates from it and trusts only it.
+# ─────────────────────────────────────────────────────────────────────────────
+PKI_DIR_SRC="$SCRIPT_DIR/pki"
+
+_run_pki_playbook() {
+    local playbook="$1"
+    shift
+
+    load_env
+    if [ ! -f "$OMNIA_VENV_PATH/bin/activate" ]; then
+        echo -e "${RED}ERROR: Venv not found at $OMNIA_VENV_PATH${NC}"
+        echo -e "${YELLOW}Run './omnia.sh -s' first to create the venv${NC}"
+        return 1
+    fi
+    # shellcheck disable=SC1091
+    source "$OMNIA_VENV_PATH/bin/activate"
+
+    if ! command -v ansible-playbook >/dev/null 2>&1; then
+        echo -e "${RED}ERROR: ansible-playbook not found in $OMNIA_VENV_PATH${NC}"
+        echo -e "${YELLOW}Run './omnia.sh -i' to install domain dependencies first${NC}"
+        deactivate 2>/dev/null || true
+        return 1
+    fi
+
+    if ! ansible-galaxy collection list community.crypto 2>/dev/null | grep -q "community.crypto"; then
+        echo -e "${BLUE}Installing community.crypto for the cluster PKI...${NC}"
+        if ! ansible-galaxy collection install -r "$PKI_DIR_SRC/requirements.yml"; then
+            echo -e "${RED}ERROR: Failed to install community.crypto${NC}"
+            deactivate 2>/dev/null || true
+            return 1
+        fi
+    fi
+
+    mkdir -p /var/log/omnia/main
+    local rc=0
+    (cd "$PKI_DIR_SRC" && ANSIBLE_CONFIG="$PKI_DIR_SRC/ansible.cfg" \
+        ansible-playbook "$playbook" "$@") || rc=$?
+    deactivate 2>/dev/null || true
+    return $rc
+}
+
+setup_pki() {
+    echo -e "${BLUE}Generating the Omnia cluster root CA (${OMNIA_DATA_PATH}/pki/ca)...${NC}"
+    if ! _run_pki_playbook cluster_ca.yml; then
+        echo -e "${RED}ERROR: Cluster root CA generation failed. See /var/log/omnia/main/pki.log${NC}"
+        echo -e "${YELLOW}Re-run: ./omnia.sh --setup-pki${NC}"
+        return 1
+    fi
+    local ca_cert="${OMNIA_DATA_PATH}/pki/ca/cluster-root-ca.crt"
+    echo ""
+    echo -e "${GREEN}Omnia cluster root CA ready${NC}"
+    echo -e "  Certificate: ${GREEN}${ca_cert}${NC}"
+    echo -e "  Private key: ${GREEN}${OMNIA_DATA_PATH}/pki/ca/cluster-root-ca.key${NC} (0600, keep on the OIM, back it up)"
+    openssl x509 -in "$ca_cert" -noout -subject -startdate -enddate -fingerprint -sha256 \
+        | sed 's/^/  /'
+    echo ""
+}
+
+sign_csr() {
+    local name="$1" csr="$2" san="$3"
+    if [ -z "$name" ] || [ -z "$csr" ] || [ -z "$san" ]; then
+        echo -e "${RED}ERROR: --sign-csr requires a name, --csr <file> and --san <list>${NC}"
+        echo -e "${YELLOW}Usage: $0 --sign-csr ome --csr /root/ome.csr --san \"IP:10.43.2.6\"${NC}"
+        return 1
+    fi
+    if ! _run_pki_playbook sign_csr.yml \
+        -e "cluster_ca_sign_name=${name}" \
+        -e "cluster_ca_sign_csr=$(realpath -m "$csr")" \
+        -e "cluster_ca_sign_san=${san}"; then
+        echo -e "${RED}ERROR: Signing the CSR failed. See /var/log/omnia/main/pki.log${NC}"
+        return 1
+    fi
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Prepare Base Domains
 # Orchestrates prepare steps of core infrastructure domains in dependency order
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1514,6 +1591,14 @@ cleanup_omnia() {
         if [ -d "$OMNIA_DATA_PATH" ]; then
             echo -e "${BLUE}Removing all data: ${OMNIA_DATA_PATH}${NC}"
             safe_rm_dir "$OMNIA_DATA_PATH" || return 1
+            echo -e "  ${GREEN}Removed.${NC}"
+        fi
+        # The cluster root CA was removed with the data path; stop trusting it.
+        local ca_anchor="/etc/pki/ca-trust/source/anchors/omnia-cluster-ca.crt"
+        if [ -f "$ca_anchor" ]; then
+            echo -e "${BLUE}Removing cluster root CA trust anchor: ${ca_anchor}${NC}"
+            rm -f "$ca_anchor"
+            update-ca-trust extract
             echo -e "  ${GREEN}Removed.${NC}"
         fi
     fi
@@ -2037,6 +2122,19 @@ SETUP COMMANDS (run once, in order):
                           ./omnia.sh -i telemetry        # single domain
                           ./omnia.sh -i repo_manager,telemetry  # specific set
 
+CLUSTER PKI COMMANDS (main domain owns the single cluster root CA):
+  --setup-pki           Generate the Omnia cluster root CA (idempotent; never
+                        regenerated while it exists) in \$OMNIA_DATA_PATH/pki/ca/
+                        and add it to the OIM trust store. Runs automatically
+                        with -s.
+  --sign-csr <name> --csr <file> --san <list>
+                        Issue a server leaf certificate from the cluster root CA
+                        for an external server (for example OME) from its CSR.
+                        The server keeps its private key. Writes
+                        \$OMNIA_DATA_PATH/pki/<name>/<name>-fullchain.crt.
+                        Example:
+                          ./omnia.sh --sign-csr ome --csr /root/ome.csr --san "IP:10.43.2.6"
+
 EXECUTION COMMANDS:
   --prepare-base [options]
                         Prepare three base infrastructure domains in dependency order.
@@ -2112,7 +2210,8 @@ CLEANUP COMMANDS:
                         allowed. Run the matching domain cleanup (or remove
                         reported paths) first. Then removes domain input/log
                         paths, the venv, system env, cache, and remaining
-                        \$OMNIA_DATA_PATH data.
+                        \$OMNIA_DATA_PATH data (including the cluster root CA
+                        in pki/) and the OIM trust anchor of that CA.
 
 OPTIONS:
   --deps-only           With -s or -i: install pip/Galaxy deps but skip input file staging.
@@ -2266,6 +2365,9 @@ main() {
     local init_domain_filter=""
     local run_domain_name=""
     local run_extra_args=()
+    local sign_name=""
+    local sign_csr_path=""
+    local sign_san=""
 
     if [ $# -eq 0 ]; then
         show_help
@@ -2341,6 +2443,28 @@ main() {
             --check-deps)
                 command="check-deps"
                 shift
+                ;;
+            --setup-pki)
+                command="setup-pki"
+                shift
+                ;;
+            --sign-csr)
+                command="sign-csr"
+                if [ $# -lt 2 ] || [[ "$2" == --* ]]; then
+                    echo -e "${RED}ERROR: --sign-csr requires a certificate name${NC}"
+                    echo -e "${YELLOW}Usage: $0 --sign-csr ome --csr /root/ome.csr --san \"IP:10.43.2.6\"${NC}"
+                    exit 1
+                fi
+                sign_name="$2"
+                shift 2
+                ;;
+            --csr|--san)
+                if [ $# -lt 2 ] || [[ "$2" == --* ]]; then
+                    echo -e "${RED}ERROR: $1 requires a value${NC}"
+                    exit 1
+                fi
+                if [ "$1" = "--csr" ]; then sign_csr_path="$2"; else sign_san="$2"; fi
+                shift 2
                 ;;
             --cleanup)
                 command="cleanup"
@@ -2432,6 +2556,11 @@ main() {
         echo -e "${YELLOW}Usage: $0 --cleanup [--all] --skip-approval${NC}"
         exit 1
     fi
+    if { [ -n "$sign_csr_path" ] || [ -n "$sign_san" ]; } && [ "$command" != "sign-csr" ]; then
+        echo -e "${RED}ERROR: --csr and --san are only valid with --sign-csr${NC}"
+        echo -e "${YELLOW}Usage: $0 --sign-csr ome --csr /root/ome.csr --san \"IP:10.43.2.6\"${NC}"
+        exit 1
+    fi
     if [ "$SKIP_CATALOG" = true ] && [ "$command" != "setup-venv" ]; then
         echo -e "${RED}ERROR: --skip-catalog requires --setup-venv (-s)${NC}"
         echo -e "${YELLOW}Use --list-catalogs or --select-catalog to manage the active catalog.${NC}"
@@ -2442,6 +2571,9 @@ main() {
         setup-venv)
             setup_venv
             init_domains ""
+
+            # The single cluster root CA is generated by the main domain only.
+            setup_pki
 
             # Ensure an active catalog exists unless --skip-catalog.
             if [ "$SKIP_CATALOG" = false ]; then
@@ -2488,6 +2620,12 @@ main() {
             ;;
         check-deps)
             check_deps
+            ;;
+        setup-pki)
+            setup_pki
+            ;;
+        sign-csr)
+            sign_csr "$sign_name" "$sign_csr_path" "$sign_san"
             ;;
         list-catalogs)
             list_catalogs

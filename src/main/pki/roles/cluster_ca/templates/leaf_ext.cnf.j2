@@ -1,0 +1,9 @@
+# Managed by Omnia (main domain cluster_ca). Extensions of the
+# {{ cluster_ca_sign_name }} leaf certificate. Extensions requested in the CSR
+# are ignored: a CSR can never obtain CA:TRUE or extra key usages.
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = {{ cluster_ca_sign_san_list | join(', ') }}
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid

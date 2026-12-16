@@ -40,3 +40,17 @@ ome_ip: ""
 # Required when discovery_mechanism is "omrs"; ignored otherwise.
 # Example: "192.168.1.101"
 omrs_ip: ""
+
+# Absolute path, on the OIM, of the PEM CA certificate that issued the HTTPS
+# certificate of the console (OME or OMRS). Discovery always uses HTTPS and
+# verifies the console certificate against this CA; verification cannot be
+# disabled.
+# Required when discovery_mechanism is "ome" or "omrs"; ignored for "magellan".
+# Use the CA that signed the console leaf certificate, for example the lab/
+# enterprise root CA ("/root/pscerts/lab-ca.crt") or, once the console uses a
+# certificate issued by the Omnia cluster root CA,
+# "/opt/omnia/pki/ca/cluster-root-ca.crt". Provide the CA certificate, not the
+# console leaf certificate. Verify with:
+#   openssl verify -CAfile <ome_ca_cert_path> <console leaf certificate>
+# Example: "/root/pscerts/lab-ca.crt"
+ome_ca_cert_path: ""

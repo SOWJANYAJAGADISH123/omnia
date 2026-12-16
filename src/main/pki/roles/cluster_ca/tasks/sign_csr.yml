@@ -1,0 +1,152 @@
+# Copyright 2026 Dell Inc. or its subsidiaries. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+---
+# sign_csr.yml — issue a server leaf from the cluster root CA for an external
+# server (for example OME) from its CSR. The server keeps its private key.
+#
+# Inputs (extra vars):
+#   cluster_ca_sign_name  output name, e.g. "ome"
+#   cluster_ca_sign_csr   path of the CSR exported from the server
+#   cluster_ca_sign_san   "IP:10.43.2.6,DNS:ome.example.com"
+#
+# Outputs in {{ omnia_pki_dir }}/<name>/:
+#   <name>.csr            copy of the CSR that was signed
+#   <name>.crt            leaf certificate
+#   <name>-fullchain.crt  leaf + root (upload this to the server)
+
+- name: Resolve the signing request
+  ansible.builtin.set_fact:
+    cluster_ca_sign_san_list: >-
+      {{ (cluster_ca_sign_san | default('') | string).split(',')
+         | map('trim') | reject('equalto', '') | list }}
+    cluster_ca_sign_dir: "{{ omnia_pki_dir }}/{{ cluster_ca_sign_name | default('') }}"
+
+- name: Check the CSR file
+  ansible.builtin.stat:
+    path: "{{ cluster_ca_sign_csr | default('') }}"
+  register: cluster_ca_sign_csr_stat
+
+- name: Validate the signing request
+  ansible.builtin.assert:
+    that:
+      - cluster_ca_sign_name | default('') is regex(cluster_ca_sign_name_pattern)
+      - cluster_ca_sign_name not in cluster_ca_sign_reserved_names
+      - cluster_ca_sign_csr_stat.stat.isreg | default(false)
+      - cluster_ca_sign_san_list | length > 0
+      - cluster_ca_sign_san_list | reject('regex', cluster_ca_sign_san_pattern) | list | length == 0
+    fail_msg: "{{ cluster_ca_sign_input_msg }}"
+    quiet: true
+
+- name: Check the cluster root CA
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ cluster_ca_cert }}"
+    - "{{ cluster_ca_key }}"
+  register: cluster_ca_root_stat
+
+- name: Require the cluster root CA
+  ansible.builtin.assert:
+    that: cluster_ca_root_stat.results | selectattr('stat.exists') | list | length == 2
+    fail_msg: "{{ cluster_ca_missing_msg }}"
+    quiet: true
+
+- name: Verify the CSR signature
+  ansible.builtin.command:
+    argv: [openssl, req, -in, "{{ cluster_ca_sign_csr }}", -noout, -verify]
+  changed_when: false
+
+- name: Ensure the leaf directory exists
+  ansible.builtin.file:
+    path: "{{ cluster_ca_sign_dir }}"
+    state: directory
+    mode: "{{ pki_dir_mode }}"
+
+- name: Keep a copy of the signed CSR
+  ansible.builtin.copy:
+    src: "{{ cluster_ca_sign_csr }}"
+    dest: "{{ cluster_ca_sign_dir }}/{{ cluster_ca_sign_name }}.csr"
+    remote_src: true
+    mode: "{{ pki_cert_mode }}"
+
+- name: Write the leaf extensions
+  ansible.builtin.template:
+    src: leaf_ext.cnf.j2
+    dest: "{{ cluster_ca_sign_dir }}/{{ cluster_ca_sign_name }}-ext.cnf"
+    mode: "{{ pki_cert_mode }}"
+
+# openssl x509 -req does not copy extensions from the CSR; only the extensions
+# file above is applied. notBefore is backdated 24h like every Omnia leaf.
+- name: Issue the leaf certificate from the cluster root CA
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - x509
+      - -req
+      - -in
+      - "{{ cluster_ca_sign_dir }}/{{ cluster_ca_sign_name }}.csr"
+      - -CA
+      - "{{ cluster_ca_cert }}"
+      - -CAkey
+      - "{{ cluster_ca_key }}"
+      - -CAserial
+      - "{{ cluster_ca_serial }}"
+      - -CAcreateserial
+      - -sha256
+      - -not_before
+      - "{{ '%Y%m%d%H%M%SZ' | strftime((cluster_ca_now | int) - cluster_ca_backdate_seconds, utc=true) }}"
+      - -not_after
+      - "{{ '%Y%m%d%H%M%SZ' | strftime((cluster_ca_now | int) + cluster_ca_leaf_valid_days * 86400, utc=true) }}"
+      - -extfile
+      - "{{ cluster_ca_sign_dir }}/{{ cluster_ca_sign_name }}-ext.cnf"
+      - -out
+      - "{{ cluster_ca_sign_dir }}/{{ cluster_ca_sign_name }}.crt"
+  vars:
+    cluster_ca_now: "{{ now().timestamp() | int }}"
+  changed_when: true
+
+- name: Set leaf certificate permissions
+  ansible.builtin.file:
+    path: "{{ cluster_ca_sign_dir }}/{{ cluster_ca_sign_name }}.crt"
+    mode: "{{ pki_cert_mode }}"
+
+# Ship the FULL chain (leaf + root) so clients never have a chain gap.
+- name: Assemble the fullchain (leaf + root)
+  ansible.builtin.copy:
+    dest: "{{ cluster_ca_sign_dir }}/{{ cluster_ca_sign_name }}-fullchain.crt"
+    content: |
+      {{ lookup('ansible.builtin.file', cluster_ca_sign_dir ~ '/' ~ cluster_ca_sign_name ~ '.crt') }}
+      {{ lookup('ansible.builtin.file', cluster_ca_cert) }}
+    mode: "{{ pki_cert_mode }}"
+
+- name: Verify the leaf against the cluster root CA
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - verify
+      - -CAfile
+      - "{{ cluster_ca_cert }}"
+      - -purpose
+      - sslserver
+      - "{{ cluster_ca_sign_dir }}/{{ cluster_ca_sign_name }}.crt"
+  changed_when: false
+
+- name: Report the issued leaf
+  ansible.builtin.debug:
+    msg:
+      - "Leaf certificate issued by the Omnia cluster root CA for '{{ cluster_ca_sign_name }}'."
+      - "subjectAltName: {{ cluster_ca_sign_san_list | join(', ') }}"
+      - "Leaf:       {{ cluster_ca_sign_dir }}/{{ cluster_ca_sign_name }}.crt"
+      - "Full chain: {{ cluster_ca_sign_dir }}/{{ cluster_ca_sign_name }}-fullchain.crt  (upload this to the server)"
+      - "Root CA:    {{ cluster_ca_cert }}"
