@@ -41,12 +41,6 @@ S3_CA_CERT_REQUIRED_POWERSCALE_MSG = (
     "certificate to pin."
 )
 
-S3_CA_CERT_NOT_SET_MINIO_MSG = (
-    "image_build_config: s3_configurations.ca_cert_path is ignored when provider "
-    "is 'minio' (the Omnia cluster root CA is used)."
-)
-
-
 def s3_ca_cert_invalid_msg(ca_cert_path, reason):
     """Returns message when s3_configurations.ca_cert_path is unusable."""
     return (

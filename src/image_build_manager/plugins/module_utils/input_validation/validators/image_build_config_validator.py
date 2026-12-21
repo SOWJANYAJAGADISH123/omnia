@@ -60,7 +60,8 @@ def _validate_s3_config(config_data, errors, logger=None):
     - If provider is 'powerscale', endpoint_url is required, must not be empty and must
       be an https:// URL, and ca_cert_path (a CA certificate or the pinned PowerScale
       server certificate) is required, absolute, readable and PEM.
-    - If provider is 'minio', endpoint_url should not be set (auto-managed).
+    - If provider is 'minio', endpoint_url should not be set (auto-managed) and
+      ca_cert_path is not evaluated at all (empty, set or any value is accepted).
     """
     s3 = config_data.get("s3_configurations", {})
     provider = s3.get("provider", "")
@@ -80,8 +81,6 @@ def _validate_s3_config(config_data, errors, logger=None):
     if provider == "minio" and endpoint_url:
         if logger:
             logger.warning(msg.S3_ENDPOINT_NOT_SET_MINIO_MSG)
-    if provider == "minio" and s3.get("ca_cert_path") and logger:
-        logger.warning(msg.S3_CA_CERT_NOT_SET_MINIO_MSG)
 
 
 def _validate_aarch64_config(config_data, errors, logger=None):

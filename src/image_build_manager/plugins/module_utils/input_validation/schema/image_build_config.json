@@ -18,8 +18,7 @@
                     "description": "S3 endpoint URL. Must be empty for 'minio' and a valid HTTPS URL for 'powerscale' (plain http is not accepted; TLS verification is always on)."
                 },
                 "ca_cert_path": {
-                    "type": "string",
-                    "description": "Absolute path on the OIM of the PEM certificate that verifies the PowerScale HTTPS certificate: a trusted CA certificate or the pinned PowerScale server (leaf) certificate, detected automatically. Required for 'powerscale'; empty or absent for 'minio'."
+                    "description": "Absolute path on the OIM of the PEM certificate that verifies the PowerScale HTTPS certificate: a trusted CA certificate or the pinned PowerScale server (leaf) certificate, detected automatically. Required and non-empty for 'powerscale'; not evaluated at all for 'minio'."
                 }
             },
             "required": ["provider", "endpoint_url"],
@@ -208,7 +207,7 @@
             "then": {
                 "properties": {
                     "s3_configurations": {
-                        "properties": {"endpoint_url": {"const": ""}, "ca_cert_path": {"const": ""}}
+                        "properties": {"endpoint_url": {"const": ""}}
                     }
                 }
             }

@@ -125,7 +125,7 @@ MinIO (`:9000`) and the local OCI registry (`:5000`) are served over HTTPS only.
 
 | Section | Key Fields |
 |---------|-----------|
-| **S3 storage** | `s3_configurations.provider` (minio / powerscale), `endpoint_url`, `ca_cert_path` (powerscale) |
+| **S3 storage** | `s3_configurations.provider` (minio / powerscale), `endpoint_url`, `ca_cert_path` (powerscale only; ignored for minio) |
 | **Upstream** | `repo_manager_output_path` (optional override; empty uses the current Repo Manager project output) |
 | **Build engine** | OpenCHAMI Image Thrillhouse (fixed) |
 | **Groups** | `functional_groups_source` (`config` / `catalog`) |

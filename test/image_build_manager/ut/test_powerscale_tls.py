@@ -205,11 +205,22 @@ class TestSchema:
         assert _schema_errors({"s3_configurations": dict(ok, endpoint_url="http://ps:9021")})
         assert _schema_errors({"s3_configurations": {k: v for k, v in ok.items() if k != "ca_cert_path"}})
         assert _schema_errors({"s3_configurations": dict(ok, ca_cert_path="")})
+        assert _schema_errors({"s3_configurations": dict(ok, ca_cert_path=None)})
 
     def test_existing_minio_configuration_is_still_valid(self):
         assert not _schema_errors({"s3_configurations": {"provider": "minio", "endpoint_url": ""}})
         assert not _schema_errors({"s3_configurations": {"provider": "minio", "endpoint_url": "", "ca_cert_path": ""}})
-        assert _schema_errors({"s3_configurations": {"provider": "minio", "endpoint_url": "", "ca_cert_path": "/x"}})
+
+    @pytest.mark.parametrize("value", ["", "/x/ca.crt", "relative.crt", None, 5, ["a"]])
+    def test_minio_never_evaluates_the_certificate_path(self, value):
+        s3 = {"provider": "minio", "endpoint_url": "", "ca_cert_path": value}
+        assert not _schema_errors({"s3_configurations": s3})
+        assert _errors({"s3_configurations": s3}) == []
+
+    @pytest.mark.parametrize("value", ["", "   ", None, 5, []])
+    def test_powerscale_needs_a_non_empty_string_path(self, value):
+        s3 = {"provider": "powerscale", "endpoint_url": "https://ps:9021", "ca_cert_path": value}
+        assert _schema_errors({"s3_configurations": s3}) or _errors({"s3_configurations": s3})
 
     def test_the_shipped_input_describes_the_new_input(self):
         text = (SRC / "input" / "image_build_config.yml").read_text(encoding="utf-8")

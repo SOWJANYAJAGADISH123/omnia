@@ -53,9 +53,10 @@ repo_manager_output_path: ""
 # provider: "minio" (deployed locally by image_build_manager) or "powerscale" (external).
 # endpoint_url: Required for powerscale (must be https://, for example
 #   "https://10.43.3.91:9021"); auto-detected for minio — leave empty.
-# ca_cert_path: Required for powerscale; leave empty for minio. TLS verification is
-#   always on and cannot be disabled. Absolute path, on the OIM, of one PEM file that
-#   holds EITHER (the kind is detected automatically):
+# ca_cert_path: Required and non-empty for powerscale; ignored (not evaluated) for minio,
+#   so leave it empty there. TLS verification is always on and cannot be disabled.
+#   Absolute path, on the OIM, of one PEM file that holds EITHER (the kind is
+#   detected automatically):
 #     - a trusted CA certificate (CA:TRUE) that issued the PowerScale certificate:
 #       chain, validity dates and the endpoint IP/hostname SAN are verified; OR
 #     - the PowerScale server (leaf) certificate itself: PowerScale must present
