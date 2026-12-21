@@ -135,6 +135,21 @@ rerun `--tags prepare` (leaves are reissued) and rebuild the images.
 
 ---
 
+### 7b. PowerScale TLS verification failed
+
+`PowerScale: incorrect Root CA certificate`, `incorrect pinned leaf certificate`,
+`IP SAN mismatch`, `has expired`, `not yet valid`, `ambiguous or unsupported certificate bundle`,
+`s3_configurations.ca_cert_path ... does not exist`, `writable by group or others`, or
+`ERROR: SSL certificate verification failure` from `s3cmd`.
+
+`s3_configurations.ca_cert_path` must be a CA certificate that issued the PowerScale
+certificate, or the current PowerScale server certificate to pin, and PowerScale must list the
+endpoint IP or host name in its subjectAltName. Compare with
+`echo | openssl s_client -connect <ip>:9021 | openssl x509 -noout -fingerprint -sha256`, fix
+the file (`chmod go-w`, owned by root) and re-run. Verification cannot be disabled and
+`endpoint_url` must be `https://`. With a pinned leaf, `which s3cmd` must print
+`/usr/local/bin/s3cmd` (the pinned-leaf wrapper); re-run `--tags prepare` if it does not.
+
 ### 8. DNS resolution failure
 
 ```

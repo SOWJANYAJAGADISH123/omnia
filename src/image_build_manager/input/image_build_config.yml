@@ -51,10 +51,24 @@ repo_manager_output_path: ""
 # 2. S3 Storage Backend
 # ---------------------------------------------------------------------------
 # provider: "minio" (deployed locally by image_build_manager) or "powerscale" (external).
-# endpoint_url: Required for powerscale; auto-detected for minio — leave empty.
+# endpoint_url: Required for powerscale (must be https://, for example
+#   "https://10.43.3.91:9021"); auto-detected for minio — leave empty.
+# ca_cert_path: Required for powerscale; leave empty for minio. TLS verification is
+#   always on and cannot be disabled. Absolute path, on the OIM, of one PEM file that
+#   holds EITHER (the kind is detected automatically):
+#     - a trusted CA certificate (CA:TRUE) that issued the PowerScale certificate:
+#       chain, validity dates and the endpoint IP/hostname SAN are verified; OR
+#     - the PowerScale server (leaf) certificate itself: PowerScale must present
+#       exactly this certificate (pinning); validity, SAN and serverAuth are
+#       verified and the issuing CA is not needed.
+#   The certificate must already exist on the OIM (it is never downloaded), be
+#   owned by root and not be writable by group or others, and list the endpoint
+#   IP or host name in its subjectAltName.
+#   Example: "/root/pscerts/powerscale.crt"
 s3_configurations:
   provider: "minio"
   endpoint_url: ""
+  ca_cert_path: ""
 
 
 # ---------------------------------------------------------------------------

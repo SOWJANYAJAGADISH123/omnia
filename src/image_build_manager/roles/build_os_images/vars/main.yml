@@ -75,6 +75,12 @@ omnia_pki_dir: >-
      | default((hostvars['localhost']['omnia_data_path'] | default(lookup('ansible.builtin.env', 'OMNIA_DATA_PATH'), true)) ~ '/pki') }}
 cluster_ca_cert: "{{ omnia_pki_dir }}/ca/cluster-root-ca.crt"
 host_ca_bundle: /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+# PowerScale trust (installed by deploy_minio): the inspected CA or pinned leaf PEM.
+# The pinned-leaf shim is mounted into the container only for a leaf certificate.
+powerscale_trust_pem: "{{ shared_path }}/s3/powerscale-trust.pem"
+powerscale_tls_shim_dir: "{{ shared_path }}/s3/tls-shim"
+powerscale_container_trust_pem: /powerscale-trust.pem
+powerscale_container_shim_dir: /omnia-tls-shim
 # Where the raw cluster root is exposed inside the build container, and where it
 # is baked inside the produced image.
 image_ca_anchor_src: /omnia-cluster-ca.crt

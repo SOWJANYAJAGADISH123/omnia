@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- External PowerScale S3 is now always HTTPS with TLS verification on. `s3_configurations.ca_cert_path` (required for `powerscale`) is the absolute path on the OIM of a trusted CA certificate or the PowerScale server (leaf) certificate to pin; the kind is detected automatically. The endpoint is verified (chain or exact pin, validity dates, IP/hostname SAN, serverAuth) in a handshake by the new `verify_tls_endpoint` module before any S3 credential is used; `s3cmd` and the build container trust only the inspected certificate. `check_ssl_certificate = False`, `validate_certs: false` and plain `http://` endpoints are removed. **Upgrade note:** existing `powerscale` configurations must add `ca_cert_path` and use an `https://` endpoint. MinIO is unchanged.
+
 ### Added
 - Optional `external_oci_registry` (Harbor) in `image_build_config.yml`: after the build, the OCI image of every functional group is annotated with provenance, tagged (OS version, release, catalog digest) and pushed with `regctl`, with remote digest verification
 - Registry precheck before any build work (credentials, Registry V2 authentication, Harbor project access)

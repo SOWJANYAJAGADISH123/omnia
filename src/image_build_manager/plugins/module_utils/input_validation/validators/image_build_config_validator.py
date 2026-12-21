@@ -15,7 +15,7 @@
 Image build configuration validator.
 
 This module validates image_build_config.yml for:
-- S3 provider/endpoint consistency
+- S3 provider/endpoint consistency and the PowerScale TLS trust certificate
 - aarch64 build host dependencies
 - External OCI registry (Harbor) settings
 - Async job timing constraints
@@ -29,12 +29,37 @@ from ansible.module_utils.input_validation.messages import (  # pylint: disable=
 )
 
 
+def _validate_s3_ca_cert_path(ca_cert_path, errors, logger=None):
+    """Require an absolute, readable PEM file for the PowerScale TLS trust input."""
+    if not isinstance(ca_cert_path, str) or not ca_cert_path.strip():
+        reason = None
+        error = msg.S3_CA_CERT_REQUIRED_POWERSCALE_MSG
+    elif not os.path.isabs(ca_cert_path.strip()):
+        reason = "must be an absolute path"
+        error = msg.s3_ca_cert_invalid_msg(ca_cert_path, reason)
+    elif not (os.path.isfile(ca_cert_path) and os.access(ca_cert_path, os.R_OK)):
+        error = msg.s3_ca_cert_invalid_msg(ca_cert_path, "does not exist or is not a readable file on the OIM")
+    else:
+        try:
+            with open(ca_cert_path, "r", encoding="utf-8") as handle:
+                if "-----BEGIN CERTIFICATE-----" in handle.read():
+                    return
+        except (OSError, UnicodeDecodeError):
+            pass
+        error = msg.s3_ca_cert_invalid_msg(ca_cert_path, "is not a PEM certificate (no BEGIN CERTIFICATE block found)")
+    errors.append(error)
+    if logger:
+        logger.error(error)
+
+
 def _validate_s3_config(config_data, errors, logger=None):
     """
     Validate S3 configuration logic.
 
     Rules:
-    - If provider is 'powerscale', endpoint_url is required and must not be empty.
+    - If provider is 'powerscale', endpoint_url is required, must not be empty and must
+      be an https:// URL, and ca_cert_path (a CA certificate or the pinned PowerScale
+      server certificate) is required, absolute, readable and PEM.
     - If provider is 'minio', endpoint_url should not be set (auto-managed).
     """
     s3 = config_data.get("s3_configurations", {})
@@ -46,10 +71,17 @@ def _validate_s3_config(config_data, errors, logger=None):
             errors.append(msg.S3_ENDPOINT_REQUIRED_POWERSCALE_MSG)
             if logger:
                 logger.error(msg.S3_ENDPOINT_REQUIRED_POWERSCALE_MSG)
+        elif not endpoint_url.strip().lower().startswith("https://"):
+            errors.append(msg.S3_ENDPOINT_NOT_HTTPS_MSG)
+            if logger:
+                logger.error(msg.S3_ENDPOINT_NOT_HTTPS_MSG)
+        _validate_s3_ca_cert_path(s3.get("ca_cert_path", ""), errors, logger)
 
     if provider == "minio" and endpoint_url:
         if logger:
             logger.warning(msg.S3_ENDPOINT_NOT_SET_MINIO_MSG)
+    if provider == "minio" and s3.get("ca_cert_path") and logger:
+        logger.warning(msg.S3_CA_CERT_NOT_SET_MINIO_MSG)
 
 
 def _validate_aarch64_config(config_data, errors, logger=None):

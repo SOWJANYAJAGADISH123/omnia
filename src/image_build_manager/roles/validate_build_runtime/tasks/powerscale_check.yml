@@ -21,6 +21,9 @@
       - s3_configurations is defined
       - s3_configurations.endpoint_url is defined
       - s3_configurations.endpoint_url | length > 0
+      - s3_configurations.endpoint_url | lower is match('^https://')
+      - s3_configurations.ca_cert_path is defined
+      - s3_configurations.ca_cert_path | length > 0
       - s3_access_id is defined
       - s3_access_id | length > 0
       - s3_secret_key is defined
@@ -28,23 +31,10 @@
     fail_msg: "{{ powerscale_validation_fail_msg }}"
   when: s3_configurations.provider | lower == 'powerscale'
 
-- name: Test PowerScale endpoint reachability
-  ansible.builtin.uri:
-    url: "{{ s3_configurations.endpoint_url }}"
-    method: GET
-    validate_certs: false  # NOSONAR - PowerScale may use self-signed certificates
-    status_code: [200, 403, 404, 405]
-    timeout: 10
-  register: ps_endpoint_check
-  failed_when: false
-  ignore_errors: true
+- name: Verify the PowerScale TLS certificate before any S3 credential is used
+  verify_tls_endpoint:
+    endpoint_url: "{{ s3_configurations.endpoint_url }}"
+    ca_cert_path: "{{ s3_configurations.ca_cert_path }}"
+    entity: PowerScale
+  register: powerscale_tls_check
   when: s3_configurations.provider | lower == 'powerscale'
-
-- name: Fail if PowerScale unreachable
-  ansible.builtin.fail:
-    msg: "{{ powerscale_unreachable_msg }}"
-  when:
-    - s3_configurations.provider | lower == 'powerscale'
-    - ps_endpoint_check is defined
-    - ps_endpoint_check.status is not defined or
-      ps_endpoint_check.status | int not in [200, 403, 404, 405]

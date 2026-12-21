@@ -3,7 +3,10 @@
 Deploys MinIO S3-compatible object storage as a Podman Quadlet systemd service
 for image build artifact storage.
 
-The role is skipped for the external PowerScale provider. For local MinIO it
+For the external PowerScale provider the role does not deploy MinIO; it verifies the PowerScale
+certificate (`ca_cert_path`: CA or pinned leaf), installs the inspected certificate as the trust
+file, installs `s3cmd` and renders a verified `.s3cfg` (plus the pinned-leaf wrapper and container
+shim only for a leaf). For local MinIO it
 also installs/configures `s3cmd`, creates `boot-images` and `efi`, and applies
 the public-read policy to `boot-images`.
 

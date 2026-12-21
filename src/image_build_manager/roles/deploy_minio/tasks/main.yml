@@ -57,6 +57,29 @@
         name: s3cmd
         state: present
 
+    - name: Verify the PowerScale TLS certificate (CA or pinned leaf) before any S3 credential is used
+      verify_tls_endpoint:
+        endpoint_url: "{{ s3_configurations.endpoint_url }}"
+        ca_cert_path: "{{ s3_configurations.ca_cert_path }}"
+        entity: PowerScale
+      register: powerscale_tls
+
+    - name: Ensure the S3 work directory exists
+      ansible.builtin.file:
+        path: "{{ s3_work_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the inspected PowerScale certificate as the trust file
+      ansible.builtin.copy:
+        content: "{{ powerscale_tls.trust_pem }}"
+        dest: "{{ powerscale_trust_pem }}"
+        owner: root
+        group: root
+        mode: "{{ file_perm_rw }}"
+
     - name: Render s3cfg for PowerScale
       ansible.builtin.template:
         src: s3/s3cfg.j2
@@ -65,6 +88,42 @@
         group: root
         mode: "{{ s3cfg_permissions }}"
       no_log: true
+
+    - name: Install the pinned-leaf s3cmd wrapper and container shim (leaf certificate only)
+      when: powerscale_tls.kind == 'leaf'
+      block:
+        - name: Ensure the TLS shim directory exists
+          ansible.builtin.file:
+            path: "{{ powerscale_tls_shim_dir }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Install the s3cmd wrapper that trusts the pinned leaf as an anchor
+          ansible.builtin.template:
+            src: s3/s3cmd_pinned.j2
+            dest: "{{ s3cmd_pinned_wrapper }}"
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Install the build container shim that trusts the pinned leaf as an anchor
+          ansible.builtin.template:
+            src: s3/sitecustomize_pinned.py.j2
+            dest: "{{ powerscale_tls_shim_dir }}/sitecustomize.py"
+            owner: root
+            group: root
+            mode: "{{ file_perm_rw }}"
+
+    - name: Remove the pinned-leaf helpers when a CA certificate is configured
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ s3cmd_pinned_wrapper }}"
+        - "{{ powerscale_tls_shim_dir }}"
+      when: powerscale_tls.kind != 'leaf'
 
 - name: Validate S3 secret key is not empty
   ansible.builtin.assert:

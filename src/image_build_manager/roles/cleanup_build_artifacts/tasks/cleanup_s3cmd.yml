@@ -20,6 +20,12 @@
     path: "{{ s3cmd_config }}"
     state: absent
 
+- name: Remove the PowerScale TLS trust file and pinned-leaf helpers
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ powerscale_tls_cleanup_paths }}"
+
 - name: Remove image build workdir
   ansible.builtin.file:
     path: "{{ image_build_work_dir }}"

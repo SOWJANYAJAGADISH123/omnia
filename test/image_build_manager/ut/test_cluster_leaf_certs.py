@@ -421,15 +421,17 @@ def test_regctl_configuration_uses_argv_and_is_separate_from_installation():
     assert "argv:" in node and "--tls disabled" not in node
 
 
-def test_powerscale_tls_exception_is_documented_and_local_minio_is_verified():
-    """IMGBM_UT_273: Local MinIO verifies TLS; the PowerScale exception is explicit and documented."""
+def test_powerscale_and_local_minio_both_verify_tls():
+    """IMGBM_UT_273: Local MinIO and external PowerScale both verify TLS; there is no exception."""
     template = (_IBM_ROLES / "deploy_minio" / "templates" / "s3" / "s3cfg.j2").read_text(
         encoding="utf-8")
     powerscale, local = template.split("{% else %}")
-    assert "check_ssl_certificate = False" in powerscale and "intentionally NOT enabled" in template
-    assert "check_ssl_certificate = True" in local and "check_ssl_hostname = True" in local
+    for section in (powerscale, local):
+        assert "check_ssl_certificate = True" in section and "check_ssl_hostname = True" in section
+        assert "use_https = True" in section and "ca_certs_file" in section
+    assert "check_ssl_certificate = False" not in template
     readme = (_REPO / "src" / "image_build_manager" / "README.md").read_text(encoding="utf-8")
-    assert "External PowerScale S3 is an explicit exception" in readme
+    assert "explicit exception" not in readme and "s3_configurations.ca_cert_path" in readme
 
 
 def test_both_architectures_trust_the_cluster_root():

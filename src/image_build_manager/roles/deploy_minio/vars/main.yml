@@ -47,6 +47,14 @@ minio_host_certs_dir: "{{ shared_path }}/s3/certs"
 data_s3_dir: "{{ shared_path }}/s3/data"
 s3_work_dir: "{{ shared_path }}/s3"
 
+# PowerScale TLS trust. The inspected certificate PEM returned by verify_tls_endpoint is
+# installed here (never the operator path again) and is the only trust s3cmd and the
+# build container use for PowerScale.
+powerscale_trust_pem: "{{ s3_work_dir }}/powerscale-trust.pem"
+powerscale_tls_shim_dir: "{{ s3_work_dir }}/tls-shim"
+powerscale_container_trust_pem: /powerscale-trust.pem
+s3cmd_pinned_wrapper: /usr/local/bin/s3cmd
+
 # File permissions
 # Non-secret files (bucket-policy JSON, etc.) — safe to keep world-readable.
 file_perm_rw: "0644"

@@ -125,7 +125,7 @@ MinIO (`:9000`) and the local OCI registry (`:5000`) are served over HTTPS only.
 
 | Section | Key Fields |
 |---------|-----------|
-| **S3 storage** | `s3_configurations.provider` (minio / powerscale), `endpoint_url` |
+| **S3 storage** | `s3_configurations.provider` (minio / powerscale), `endpoint_url`, `ca_cert_path` (powerscale) |
 | **Upstream** | `repo_manager_output_path` (optional override; empty uses the current Repo Manager project output) |
 | **Build engine** | OpenCHAMI Image Thrillhouse (fixed) |
 | **Groups** | `functional_groups_source` (`config` / `catalog`) |
@@ -447,11 +447,17 @@ are removed too, so the next build rebuilds them instead of skipping.
 
 - S3 and aarch64 credentials are collected by the `credentials` tag and stored Vault-encrypted; `cleanup` removes them unless `-e cleanup_credentials=false` is passed.
 - TLS scope: MinIO and the local registry (Omnia-owned) always use verified HTTPS under the
-  Omnia cluster root CA. **External PowerScale S3 is an explicit exception**: its `s3cmd`
-  configuration keeps `check_ssl_certificate` and `check_ssl_hostname` disabled, because the
-  Omnia CA does not sign external systems and accepting a user-provided PowerScale server
-  certificate or issuing CA (with certificate and hostname verification) is not implemented yet.
-  This is a documented follow-up, not covered by "verified HTTPS" above.
+  Omnia cluster root CA. External PowerScale S3 is also always HTTPS with TLS verification on,
+  against the certificate you give in `s3_configurations.ca_cert_path`: either a trusted CA
+  certificate (chain, dates and endpoint IP/hostname SAN verified) or the PowerScale server
+  (leaf) certificate to pin (exact match, dates, SAN and serverAuth verified, no CA needed).
+  The kind is detected from the file. The file must already exist on the OIM, be owned by root
+  and not be writable by group or others; it is never downloaded. The endpoint is verified in a
+  handshake before any S3 credential is used (`verify_tls_endpoint`), and the inspected PEM is
+  installed as the only trust of `s3cmd` and of the build container. A pinned leaf is made
+  trusted by `s3cmd` through a small root-owned wrapper (`/usr/local/bin/s3cmd`) and by the
+  build container through a mounted `sitecustomize.py`, both limited to that one file.
+  Intermediate-only CA files are not accepted (pin the leaf instead). Plain http is rejected.
 - See [docs/security.md](docs/security.md) for security considerations.
 
 ## Documentation

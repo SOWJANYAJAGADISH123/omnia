@@ -7,7 +7,7 @@ Podman, or Ansible versions.
 ## Structure
 
 - `tasks/main.yml` validates storage, architecture, and repository status.
-- `tasks/powerscale_check.yml` validates an external PowerScale endpoint.
+- `tasks/powerscale_check.yml` validates an external PowerScale endpoint and verifies its TLS certificate.
 - `tasks/validate_aarch64_host.yml` validates and registers the ARM build host.
 
 ## Requirements
@@ -20,7 +20,7 @@ Podman, or Ansible versions.
 
 - `s3_configurations.provider` exists and is `minio` or `powerscale`.
 - Fixed S3 facts are set to `boot-images` and `efi`.
-- For PowerScale, `endpoint_url` is present and its endpoint is reachable.
+- For PowerScale, `endpoint_url` is an `https://` URL and `ca_cert_path` is set, and the endpoint certificate verifies (CA or pinned leaf, `verify_tls_endpoint`) before any credential is used.
 - An aarch64 build has a configured `aarch64_inventory_host_ip`.
 - `overall_status` is `success` when repository precheck validation is enabled.
 

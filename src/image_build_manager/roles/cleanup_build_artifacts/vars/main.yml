@@ -122,6 +122,11 @@ image_build_hash_cache_dir: "{{ hostvars['localhost']['log_dir'] }}"
 # s3cmd cleanup
 # ---------------------------------------------------------------------------
 s3cmd_config: "/root/.s3cfg"
+# PowerScale TLS trust files and pinned-leaf helpers installed by deploy_minio
+powerscale_tls_cleanup_paths:
+  - "{{ shared_path }}/s3/powerscale-trust.pem"
+  - "{{ shared_path }}/s3/tls-shim"
+  - /usr/local/bin/s3cmd
 
 # ---------------------------------------------------------------------------
 # Image cleanup (cleanup_images tag)

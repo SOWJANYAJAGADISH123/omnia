@@ -274,7 +274,8 @@
             -e S3_ACCESS={{ s3_access }}
             -e S3_SECRET={{ s3_secret }}
             -e SSL_CERT_FILE={{ host_ca_bundle }}
-            -e AWS_CA_BUNDLE={{ host_ca_bundle }}
+            {{ aws_ca_bundle_env }}
+            {{ powerscale_tls_mounts }}
             {{ aws_checksum_env }}
             {{ _privilege_opts | join(' ') }}
             {{ _cert_opts | join(' ') }}

@@ -115,6 +115,35 @@
       -e AWS_RESPONSE_CHECKSUM_VALIDATION=when_required'
       if s3_configurations.provider == 'powerscale' else '' }}
 
+- name: Verify the PowerScale TLS certificate again before the build container receives credentials
+  verify_tls_endpoint:
+    endpoint_url: "{{ s3_configurations.endpoint_url }}"
+    ca_cert_path: "{{ s3_configurations.ca_cert_path }}"
+    entity: PowerScale
+  register: _powerscale_tls
+  when: s3_configurations.provider == 'powerscale'
+
+- name: Install the verified PowerScale certificate as the build container trust file
+  ansible.builtin.copy:
+    content: "{{ _powerscale_tls.trust_pem }}"
+    dest: "{{ powerscale_trust_pem }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: s3_configurations.provider == 'powerscale'
+
+- name: Set the build container S3 trust options
+  ansible.builtin.set_fact:
+    aws_ca_bundle_env: >-
+      -e AWS_CA_BUNDLE={{ powerscale_container_trust_pem
+      if s3_configurations.provider == 'powerscale' else host_ca_bundle }}
+    powerscale_tls_mounts: >-
+      {{ ('-v ' + powerscale_trust_pem + ':' + powerscale_container_trust_pem + ':ro'
+          + ((' -v ' + powerscale_tls_shim_dir + ':' + powerscale_container_shim_dir
+              + ':ro -e PYTHONPATH=' + powerscale_container_shim_dir)
+             if _powerscale_tls.kind == 'leaf' else ''))
+         if s3_configurations.provider == 'powerscale' else '' }}
+
 - name: Verify Podman can run containers
   ansible.builtin.command:
     cmd: podman run --rm localhost/{{ local_tag }} echo ok

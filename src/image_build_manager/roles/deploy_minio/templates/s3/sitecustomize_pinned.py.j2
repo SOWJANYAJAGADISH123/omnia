@@ -1,0 +1,17 @@
+# Managed by Omnia image_build_manager. Mounted into the image build container (PYTHONPATH)
+# only when s3_configurations.ca_cert_path is a pinned PowerScale server (leaf) certificate.
+# It makes Python clients (botocore/urllib3) accept exactly that certificate as the trust
+# anchor for AWS_CA_BUNDLE (OpenSSL partial-chain); verification stays on.
+import ssl
+
+_TRUST = "{{ powerscale_container_trust_pem }}"
+_load = ssl.SSLContext.load_verify_locations
+
+
+def _load_verify_locations(self, *args, **kwargs):
+    _load(self, *args, **kwargs)
+    if (args[0] if args else kwargs.get("cafile")) == _TRUST:
+        self.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+
+
+ssl.SSLContext.load_verify_locations = _load_verify_locations

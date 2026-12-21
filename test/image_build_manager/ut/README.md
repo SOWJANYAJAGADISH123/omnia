@@ -24,6 +24,7 @@ and unchanged.
 | `IMGBM_UT_115`–`126` | `test_image_group_dictionary.py` | Persistent image dictionary behavior and validation |
 | `IMGBM_UT_127`–`136` | `test_catalog_rebuild_contract.py` | Catalog rebuild, cache, hash, and status contracts |
 | `IMGBM_UT_137`–`139` | `test_s3_artifact_layout.py` | Thrillhouse legacy/versioned boot artifact layout validation |
+| (unnumbered) | `test_powerscale_tls.py` | PowerScale S3 is always HTTPS with TLS verification on: `ca_cert_path` input validation (CA or pinned leaf), `verify_tls_endpoint` with real handshakes (wrong CA, wrong or replaced leaf, SAN mismatch, expired, plain http), verified `s3cfg`, the pinned-leaf `s3cmd` wrapper and container shim, no remaining certificate-check bypass, helper parity with the discovery copy |
 | `IMGBM_UT_140`–`144` | `test_catalog_reuse_state.py` | Catalog-reuse state restoration and interrupted-run recovery |
 | `IMGBM_UT_145`–`148` | `test_runner_lifecycle_safety.py` | Non-destructive defaults, cleanup opt-in, and E2E suite ownership |
 | `IMGBM_UT_149` | `test_catalog_validation.py` | Image Thrillhouse v0.0.26 alignment across x86_64/AArch64 runtime pins and every bundled catalog |

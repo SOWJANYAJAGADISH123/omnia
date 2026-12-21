@@ -1,0 +1,22 @@
+#!/usr/bin/python3 -sP
+# Managed by Omnia image_build_manager. Installed only when s3_configurations.ca_cert_path is
+# a pinned PowerScale server (leaf) certificate. It makes s3cmd accept exactly that
+# certificate as its trust anchor (OpenSSL partial-chain) and nothing else: the flag is set
+# only on contexts that load the PowerScale trust file, and verification stays on.
+import runpy
+import ssl
+import sys
+
+_TRUST = "{{ powerscale_trust_pem }}"
+_load = ssl.SSLContext.load_verify_locations
+
+
+def _load_verify_locations(self, *args, **kwargs):
+    _load(self, *args, **kwargs)
+    if (args[0] if args else kwargs.get("cafile")) == _TRUST:
+        self.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+
+
+ssl.SSLContext.load_verify_locations = _load_verify_locations
+sys.argv[0] = "/usr/bin/s3cmd"
+runpy.run_path("/usr/bin/s3cmd", run_name="__main__")

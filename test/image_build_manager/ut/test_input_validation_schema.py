@@ -180,6 +180,7 @@ def test_powerscale_accepts_valid_endpoint(valid_config):
     valid_config["s3_configurations"] = {
         "provider": "powerscale",
         "endpoint_url": "https://powerscale.example.com:9021",
+        "ca_cert_path": "/root/pscerts/powerscale.crt",
     }
     assert not _validate(valid_config, "image_build_config.json")
 
